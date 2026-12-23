@@ -6,14 +6,24 @@
   "scripts": {
     "build": "hardhat compile",
     "test": "hardhat test",
-    "deploy": "tsx scripts/deploy.mts",
-    "spike": "tsx scripts/spike.mts"
+    "deploy": "tsx scripts/deploy.mts"
   },
   "devDependencies": {
-    "@nomicfoundation/hardhat-toolbox": "5.0.0",
-    "hardhat": "2.22.17",
-    "tsx": "4.19.2",
-    "@hiero-ledger/sdk": "2.90.0",
-    "dotenv": "16.4.5"
-  }
+    "@agent-market/agent-kit": "workspace:*",
+    "@agent-market/hedera-core": "workspace:*",
+    "@agent-market/mcp-server": "workspace:*",
+    "@agent-market/protocol": "workspace:*",
+    "@agent-market/reputation": "workspace:*",
+    "@hiero-ledger/sdk": "2.91.0",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "@nomicfoundation/hardhat-chai-matchers": "2.1.2",
+    "@nomicfoundation/hardhat-ethers": "3.1.3",
+    "@nomicfoundation/hardhat-network-helpers": "1.1.2",
+    "chai": "4.5.0",
+    "dotenv": "16.4.5",
+    "ethers": "6.16.0",
+    "hardhat": "2.30.0",
+    "tsx": "4.23.16"
+  },
+  "type": "commonjs"
 }
