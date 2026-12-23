@@ -1,5 +1,5 @@
 import { Award } from "lucide-react";
-import { Empty, PageHead } from "../components/shared";
+import { Account, Empty, PageHead } from "../components/shared";
 import type { Snapshot } from "../lib/feed";
 
 export function Reputation({ snapshot: { report } }: { snapshot: Snapshot }) {
@@ -23,7 +23,7 @@ export function Reputation({ snapshot: { report } }: { snapshot: Snapshot }) {
                     <Award size={26} />
                   </div>
                   <div>
-                    <p className="font-mono text-sm font-semibold text-cim-text">{p.accountId}</p>
+                    <p className="font-mono text-sm font-semibold text-cim-text"><Account id={p.accountId} /></p>
                     <p className="font-mono text-[11px] text-cim-subtle">
                       {p.completed} completed · {p.refunded} refunded · {p.expired} overdue · {p.inProgress} open · {p.anomalies} proven anomalies
                     </p>

@@ -1,4 +1,5 @@
 import type { JobTrace } from "@agent-market/reputation";
+import { nameOf } from "../lib/config";
 import { outcomeOf } from "../lib/format";
 
 export function PageHead({ eyebrow, title, text }: { eyebrow: string; title: string; text: string }) {
@@ -27,6 +28,12 @@ export function Metric({ icon, label, value, detail }: { icon: React.ReactNode; 
 export function OutcomeBadge({ job }: { job: JobTrace }) {
   const { label, className } = outcomeOf(job);
   return <span className={`rounded border px-1.5 py-0.5 font-mono text-[11px] font-bold uppercase ${className}`}>{label}</span>;
+}
+
+/** An account id, with its friendly name if we know one. */
+export function Account({ id }: { id: string }) {
+  const name = nameOf(id);
+  return name ? <><b className="font-semibold text-cim-text">{name}</b> {id}</> : <>{id || "—"}</>;
 }
 
 export function Empty({ children }: { children: React.ReactNode }) {

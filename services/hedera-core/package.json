@@ -18,7 +18,8 @@
     "setup:testnet": "tsx scripts/setup.ts",
     "smoke:escrow": "tsx scripts/smoke-escrow.ts",
     "smoke:refund": "tsx scripts/smoke-refund.ts",
-    "arbitrate": "tsx scripts/arbitrate.ts"
+    "arbitrate": "tsx scripts/arbitrate.ts",
+    "add-seller": "tsx scripts/add-seller.ts"
   },
   "dependencies": {
     "@agent-market/protocol": "workspace:*",

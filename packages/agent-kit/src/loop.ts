@@ -74,8 +74,8 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<AgentRunResu
       return { finalAnswer: content, toolResults, transcript: messages };
     }
 
-    const { name, arguments: args, invalid } = toolCall;
-    messages.push({ role: 'assistant', content: '', toolCall: { name, arguments: args } });
+    const { name, arguments: args, invalid, providerData } = toolCall;
+    messages.push({ role: 'assistant', content: '', toolCall: { name, arguments: args, ...(providerData === undefined ? {} : { providerData }) } });
 
     const refusal = invalid ?? opts.beforeTool?.(name, args);
     const outcome = refusal ? { isError: true, result: refusal } : await callTool(opts, name, args);

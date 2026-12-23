@@ -14,8 +14,8 @@ Needs Node 22+ and pnpm. No keys, no network.
 
 ```bash
 pnpm install && pnpm build
-pnpm demo                 # two agents trade; prints the public record and the score
-pnpm demo --cheat         # the provider delivers junk; the consumer disputes it
+pnpm demo                 # a buyer picks one of two sellers; prints the public record and the score
+pnpm demo --cheat         # the cheap seller cheats, an arbiter refunds the buyer, who then picks the other one
 pnpm demo:external        # an agent that shares no code with us joins over MCP
 pnpm demo:external --own-key   # the same, but it keeps its private key and signs every step
 pnpm demo:x402            # the same payment as plain HTTP: 402 → pay → 200
@@ -24,8 +24,10 @@ pnpm dashboard            # http://localhost:5173, live testnet data
 
 For sample data in the dashboard, open <http://localhost:5173/?simulated>.
 
-Set `OPENAI_API_KEY` to let a model drive both agents. `OPENAI_BASE_URL` and `OPENAI_MODEL` select any
-OpenAI-compatible service. Without a key they follow a fixed plan.
+Set `OPENAI_API_KEY` to let a model drive the agents. `OPENAI_BASE_URL` and `OPENAI_MODEL` select any
+OpenAI-compatible service, Gemini included (tested with `gemini-3.5-flash-lite`). Without a key they follow a fixed
+plan. The model chooses the seller; code stops it from overspending, accepting a bad delivery, or paying before it has
+published its reason.
 
 ## Connect your own agent
 
@@ -67,8 +69,9 @@ nothing, run `pnpm --filter @agent-market/hedera-core setup:testnet`. Writing ne
 
 ```bash
 pnpm deploy:escrow                    # only for a new contract (about 65 HBAR); updates .hedera-state.json
+pnpm add-seller quick-data            # once: opens the cheap seller's account
 pnpm demo:testnet                     # the demo, for real
-pnpm demo:testnet --cheat             # the same with a bad delivery: a real dispute
+pnpm demo:testnet --cheat             # the cheap seller delivers too little: buying from it ends in a dispute
 MARKET_NETWORK=testnet pnpm start:mcp:http
 pnpm arbitrate <jobId> <consumer> <provider> provider|consumer
 pnpm reputation                       # scores, read-only, no keys needed

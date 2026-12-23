@@ -11,7 +11,7 @@ A testnet proof of concept. The contract has tests but no external audit. **Do n
 | Delivered data is the data committed on-chain | sha256, checked by the consumer |
 | Messages cannot be altered or forged in someone's name | Hedera signatures, checked by every reader |
 | A score only counts jobs the escrow paid | the reputation engine |
-| Our consumer agent cannot overspend or accept a bad file, even if a delivery tries to manipulate its LLM | checks in code (`consumer.ts`), not the prompt |
+| Our consumer agent cannot overspend, pay without publishing a reason, or accept a bad file, even if a delivery tries to manipulate its LLM | checks in code (`consumer.ts`), not the prompt |
 
 ## What you have to trust
 

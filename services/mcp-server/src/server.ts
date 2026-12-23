@@ -56,7 +56,8 @@ export function createMcpServer(opts: CreateMcpServerOptions): McpServer {
     });
 
   // --- identity ---
-  server.registerTool(
+  // Not offered to an agent that is already bound: a model would waste a call on it.
+  if (!opts.agentId) server.registerTool(
     'register_agent',
     {
       description:

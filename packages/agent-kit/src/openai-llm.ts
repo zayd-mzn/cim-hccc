@@ -2,7 +2,7 @@
  * OpenAI-compatible LlmClient.
  *
  * Talks to any OpenAI-style `/chat/completions` endpoint with tool calling:
- * OpenAI, Groq, OpenRouter, Together, a local Ollama/llama.cpp server, or
+ * OpenAI, Gemini, Groq, OpenRouter, Together, a local Ollama/llama.cpp server, or
  * Anthropic via its OpenAI-compatibility endpoint. Provider choice is just a
  * baseUrl + model + apiKey — no provider SDK dependency (uses fetch).
  *
@@ -35,6 +35,8 @@ interface OaiToolCall {
   id: string;
   type: 'function';
   function: { name: string; arguments: string };
+  /** Gemini 3 puts a thought signature here and rejects the next request without it. */
+  extra_content?: unknown;
 }
 interface OaiMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
@@ -89,15 +91,16 @@ export class OpenAiLlmClient implements LlmClient {
     const toolCall = message.tool_calls?.[0];
     if (toolCall) {
       const { name, arguments: raw } = toolCall.function;
+      const extra = toolCall.extra_content === undefined ? {} : { providerData: toolCall.extra_content };
       try {
         const args: unknown = raw ? JSON.parse(raw) : {};
         if (typeof args === 'object' && args !== null && !Array.isArray(args)) {
-          return { toolCall: { name, arguments: args as Record<string, unknown> } };
+          return { toolCall: { name, arguments: args as Record<string, unknown>, ...extra } };
         }
       } catch {
         // reported below
       }
-      return { toolCall: { name, arguments: {}, invalid: `arguments must be a JSON object, got: ${raw.slice(0, 200)}` } };
+      return { toolCall: { name, arguments: {}, invalid: `arguments must be a JSON object, got: ${raw.slice(0, 200)}`, ...extra } };
     }
 
     return { content: message.content ?? '' };
@@ -118,8 +121,9 @@ export class OpenAiLlmClient implements LlmClient {
         const text = await res.text().catch(() => '');
         error = new Error(`LLM request failed: ${res.status} ${res.statusText} ${text.slice(0, 500)}`);
         if (res.status !== 429 && res.status < 500) throw new Fatal(error);
-        const retryAfter = Number(res.headers.get('retry-after'));
-        if (retryAfter > 0) waitMs = Math.min(retryAfter * 1000, 30_000);
+        // Gemini says how long to wait in the message instead of the header.
+        const retryAfter = Number(res.headers.get('retry-after') ?? /retry in ([\d.]+)s/i.exec(text)?.[1]);
+        if (retryAfter > 0) waitMs = Math.min(retryAfter * 1000 + 250, 65_000);
       } catch (err) {
         if (err instanceof Fatal) throw err.error;
         error = err instanceof Error ? err : new Error(String(err));
@@ -160,6 +164,7 @@ function toOaiMessages(messages: LlmMessage[]): OaiMessage[] {
               name: m.toolCall.name,
               arguments: JSON.stringify(m.toolCall.arguments),
             },
+            ...(m.toolCall.providerData === undefined ? {} : { extra_content: m.toolCall.providerData }),
           },
         ],
       });

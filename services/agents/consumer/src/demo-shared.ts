@@ -6,6 +6,10 @@ import type { ToolRecord } from '@agent-market/agent-kit';
 import type { JobTrace, ReputationReport } from '@agent-market/reputation';
 import { runConsumerAgent, type Purchase, type RunConsumerOptions } from './consumer.js';
 
+/** Who makes the decisions in this run. */
+export const brain = () =>
+  process.env.OPENAI_API_KEY ? `AI model ${process.env.OPENAI_MODEL ?? 'gpt-4o-mini'}` : 'a fixed plan (set OPENAI_API_KEY to use a model)';
+
 /** Run the consumer agent over MCP and print every tool call. Returns what it bought. */
 export async function buyOverMcp(
   engine: MarketplaceEngine,
@@ -35,9 +39,9 @@ export async function buyOverMcp(
 }
 
 /** One readable line per tool result. */
-function summarize({ name, result }: ToolRecord): string {
+function summarize({ name, arguments: args, result }: ToolRecord): string {
   const r = result as {
-    providers: { name: string; reputation: { score: number | null } }[];
+    providers: { name: string; basePrice: number; reputation: { score: number | null; completed: number; failed: number } }[];
     jobId: string;
     status: string;
     paymentRequired: { amount: number };
@@ -48,7 +52,12 @@ function summarize({ name, result }: ToolRecord): string {
   };
   switch (name) {
     case 'discover_providers':
-      return r.providers.map((p) => `${p.name} (reputation ${p.reputation.score ?? 'none yet'})`).join(', ') || 'nobody';
+      return (
+        r.providers
+          .map(({ name, basePrice, reputation: { score, completed, failed } }) =>
+            `\n      ${name.padEnd(10)} from ${basePrice} credits · ${score === null ? 'no reputation yet' : `reputation ${score}, ${completed} good, ${failed} failed`}`)
+          .join('') || 'nobody'
+      );
     case 'request_service':
       return `job ${r.jobId.slice(0, 8)}, price ${r.paymentRequired.amount} credits`;
     case 'pay_for_job':
@@ -58,7 +67,7 @@ function summarize({ name, result }: ToolRecord): string {
     case 'confirm_delivery':
       return r.status;
     case 'log_decision':
-      return `public message #${r.sequenceNumber}`;
+      return `"${String(args.rationale)}" (public message #${r.sequenceNumber})`;
     default:
       return JSON.stringify(result).slice(0, 220);
   }

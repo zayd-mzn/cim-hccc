@@ -20,7 +20,8 @@
     "check": "pnpm lint && pnpm build && pnpm typecheck && pnpm test",
     "start:mcp:http": "pnpm --filter @agent-market/mcp-server start:http",
     "deploy:escrow": "pnpm --filter @agent-market/contracts build && pnpm --filter @agent-market/contracts run deploy",
-    "arbitrate": "pnpm --filter @agent-market/hedera-core arbitrate"
+    "arbitrate": "pnpm --filter @agent-market/hedera-core arbitrate",
+    "add-seller": "pnpm --filter @agent-market/hedera-core add-seller"
   },
   "devDependencies": {
     "typescript": "5.9.3",

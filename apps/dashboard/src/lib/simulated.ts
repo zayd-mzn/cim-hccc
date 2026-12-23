@@ -6,6 +6,7 @@
 import {
   buildAccept,
   buildConfirm,
+  buildDecision,
   buildDeliver,
   buildOffer,
   buildPay,
@@ -27,6 +28,8 @@ export function simulatedSnapshot(now: number): Snapshot {
   const events: EscrowEvent[] = [];
   const iso = (ms: number) => new Date(ms).toISOString();
   let jobs = 0;
+
+  const [fast, slow] = ["0.0.2001", "0.0.2002"] as const;
 
   function job(consumer: string, provider: string, capability: string, price: number, start: number, deliverSecs: number, end: End) {
     jobs += 1;
@@ -52,6 +55,7 @@ export function simulatedSnapshot(now: number): Snapshot {
       deliverBy: iso(start + 600 * SEC),
       reviewWindow: 600,
     }));
+    log(start + 5 * SEC, buildDecision({ jobId, fromAgent: consumer }, { rationale: provider === fast ? "Best record of the sellers within budget." : "Cheapest offer for this order; its record is acceptable." }));
     log(start + 6 * SEC, buildAccept(c2p, { acceptedPrice: price }));
     event(start + 9 * SEC, "JobFunded");
     log(start + 10 * SEC, buildPay(c2p, { amount: price, txId: `simulated-${jobs}`, contractJobRef: contractJobRef(jobId) }));
@@ -73,7 +77,6 @@ export function simulatedSnapshot(now: number): Snapshot {
   }
 
   const [alice, bob, carol] = ["0.0.1001", "0.0.1002", "0.0.1003"] as const;
-  const [fast, slow] = ["0.0.2001", "0.0.2002"] as const;
   const ago = (minutes: number) => now - minutes * 60 * SEC;
   job(alice, fast, "dataset", 20, ago(95), 19, "completed");
   job(bob, fast, "dataset", 35, ago(80), 22, "completed");

@@ -33,7 +33,7 @@ export async function createInMemoryEngine(options: { store?: MarketStore; now?:
     now,
   });
   const payment = new X402PaymentGateway(escrow, hedera);
-  const engine = new MarketplaceEngine({ hedera, payment, topicId, tokenId, reputation, store: options.store, now });
+  const engine = new MarketplaceEngine({ hedera, payment, topicId, tokenId, reputation, reputationTtlMs: 0, store: options.store, now });
   return { engine, hedera, escrow, payment, reputation, topicId, tokenId };
 }
 
@@ -44,6 +44,8 @@ interface HederaStateFile extends SdkClientState {
   consumer: { accountId: string };
   provider: { accountId: string };
   mcp: { accountId: string };
+  /** More sellers, from `pnpm add-seller`. */
+  sellers?: Record<string, { accountId: string }>;
   previousEscrows?: { contractId: string }[];
 }
 

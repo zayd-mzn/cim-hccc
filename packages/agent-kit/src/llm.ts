@@ -15,7 +15,7 @@ export interface LlmMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string;
   /** Present on assistant turns that call a tool. */
-  toolCall?: { name: string; arguments: Record<string, unknown> };
+  toolCall?: { name: string; arguments: Record<string, unknown>; providerData?: unknown };
   /** Present on tool-result turns. */
   toolName?: string;
 }
@@ -27,6 +27,8 @@ export interface LlmResponse {
     arguments: Record<string, unknown>;
     /** Set when the model produced unusable arguments; the loop tells it so. */
     invalid?: string;
+    /** Opaque data the provider wants back with this call, e.g. Gemini's thought signature. */
+    providerData?: unknown;
   };
   content?: string;
 }

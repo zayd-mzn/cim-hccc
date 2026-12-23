@@ -27,8 +27,17 @@ export interface AuditRow {
   problem?: string;
 }
 
+/** Why an agent decided something, in its own words. */
+export interface Decision {
+  sequenceNumber: number;
+  from: string;
+  text: string;
+}
+
 export interface Snapshot {
   rows: AuditRow[];
+  /** Signed reasons per job, from the job's own buyer or seller only. */
+  decisions: Map<string, Decision[]>;
   report: ReputationReport;
 }
 
@@ -41,9 +50,12 @@ export function buildSnapshot(
 ): Snapshot {
   const report = computeReputation({ entries, escrowEvents, verifiedSignatures: verified, now });
   const problems = new Map(report.anomalies.map((a) => [a.sequenceNumber, a.reason]));
+  const rationales = new Map<number, string>();
   const rows = entries.map((e) => {
     const m = ((e.record as { message?: unknown } | null)?.message ?? {}) as Record<string, unknown>;
     const text = (v: unknown) => (typeof v === "string" ? v : "—");
+    const rationale = (m.payload as { rationale?: unknown } | null | undefined)?.rationale;
+    if (typeof rationale === "string") rationales.set(e.sequenceNumber, rationale.slice(0, 600));
     return {
       sequenceNumber: e.sequenceNumber,
       at: toMillis(e.consensusTimestamp),
@@ -54,7 +66,17 @@ export function buildSnapshot(
       problem: problems.get(e.sequenceNumber),
     };
   });
-  return { rows, report };
+
+  const jobs = new Map(report.jobs.map((j) => [j.jobId, j]));
+  const decisions = new Map<string, Decision[]>();
+  for (const row of rows) {
+    const job = jobs.get(row.jobId);
+    if (row.type !== "decision" || row.problem || !job || !verified.has(row.sequenceNumber)) continue;
+    if (row.from !== job.consumer && row.from !== job.provider) continue;
+    const text = rationales.get(row.sequenceNumber);
+    if (text) decisions.set(row.jobId, [...(decisions.get(row.jobId) ?? []), { sequenceNumber: row.sequenceNumber, from: row.from, text }]);
+  }
+  return { rows, report, decisions };
 }
 
 /** Follows the topic. Keeps what it has read, so each poll only fetches what is new. */

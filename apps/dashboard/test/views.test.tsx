@@ -28,6 +28,10 @@ describe("views", () => {
     expect(renderToStaticMarkup(<Reputation snapshot={snapshot} />)).toContain("0.0.2001");
   });
 
+  it("the monitor shows why the buyer chose the seller", () => {
+    expect(renderToStaticMarkup(<Monitor snapshot={snapshot} />)).toContain("THE BUYER&#x27;S REASON");
+  });
+
   it("a job still being agreed on is not shown as stopped", () => {
     const now = Date.now();
     const base = snapshot.report.jobs[0]!;

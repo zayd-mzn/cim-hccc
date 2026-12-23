@@ -33,9 +33,9 @@ const gullible = (): LlmClient =>
   new MockLlmClient({
     steps: [
       { toolName: 'request_service', arguments: () => ({ providerId: 'data-provider', ...goal }) },
-      ...['pay_for_job', 'get_delivery', 'confirm_delivery'].map((toolName) => ({
+      ...['log_decision', 'pay_for_job', 'get_delivery', 'confirm_delivery'].map((toolName) => ({
         toolName,
-        arguments: ({ toolResults }: { toolResults: unknown[] }) => ({ jobId: (toolResults[0] as { jobId: string }).jobId, accept: true }),
+        arguments: ({ toolResults }: { toolResults: unknown[] }) => ({ jobId: (toolResults[0] as { jobId: string }).jobId, accept: true, rationale: 'because' }),
       })),
     ],
   });
@@ -45,7 +45,7 @@ describe('consumer agent', () => {
     const m = await boot();
     const run = await runConsumerAgent({ mcp: m.mcp, goal, budget: 50 });
     expect(run.toolResults.map((t) => t.name)).toEqual([
-      'discover_providers', 'request_service', 'pay_for_job', 'get_delivery', 'confirm_delivery', 'log_decision',
+      'discover_providers', 'request_service', 'log_decision', 'pay_for_job', 'get_delivery', 'confirm_delivery',
     ]);
     expect(run.purchases).toMatchObject([{ price: 20, verdict: 'released', check: { ok: true } }]);
     expect(await m.balances()).toEqual([980, 20]);
@@ -64,6 +64,28 @@ describe('consumer agent', () => {
     const run = await runConsumerAgent({ mcp: m.mcp, goal, budget: 19, llm: gullible() }).catch((e: Error) => e);
     expect(String(run)).toMatch(/tool errors in a row/);
     expect(await m.balances()).toEqual([1000, 0]);
+  });
+
+  it('is not offered registration: its session is already bound', async () => {
+    const { tools } = await (await boot()).mcp.listTools();
+    expect(tools.map((t) => t.name)).not.toContain('register_agent');
+  });
+
+  it('must publish its reason before it pays', async () => {
+    const m = await boot();
+    const jobId = ({ toolResults }: { toolResults: unknown[] }) => (toolResults[0] as { jobId: string }).jobId;
+    const llm = new MockLlmClient({
+      steps: [
+        { toolName: 'request_service', arguments: () => ({ providerId: 'data-provider', ...goal }) },
+        { toolName: 'pay_for_job', arguments: (ctx) => ({ jobId: jobId(ctx) }) },
+        { toolName: 'log_decision', arguments: (ctx) => ({ jobId: jobId(ctx), rationale: 'cheapest' }) },
+        { toolName: 'pay_for_job', arguments: (ctx) => ({ jobId: jobId(ctx) }) },
+      ],
+    });
+    const run = await runConsumerAgent({ mcp: m.mcp, goal, budget: 50, llm });
+    expect(run.toolResults.map((t) => [t.name, t.isError])).toEqual([
+      ['request_service', false], ['pay_for_job', true], ['log_decision', false], ['pay_for_job', false],
+    ]);
   });
 
   it('a manipulated model cannot accept a bad delivery', async () => {

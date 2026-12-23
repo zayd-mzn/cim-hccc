@@ -11,8 +11,11 @@ import {
   ShieldCheck,
   Scale,
   Tag,
+  Quote,
 } from "lucide-react";
 import { useRef, useState } from "react";
+import { Account } from "./shared";
+import type { Decision } from "../lib/feed";
 import type { JobTrace } from "@agent-market/reputation";
 import { HASHSCAN, SIMULATED } from "../lib/config";
 import { outcomeOf, shortId, utc } from "../lib/format";
@@ -259,7 +262,7 @@ function TimelineNode({ type, job }: { type: StepType; job: JobTrace }) {
 }
 
 // ── exported component ────────────────────────────────────────────────────────
-export function AgentTimeline({ job }: { job: JobTrace }) {
+export function AgentTimeline({ job, decisions = [] }: { job: JobTrace; decisions?: Decision[] }) {
   const outcome = outcomeOf(job);
   const txId = String((job.steps.pay?.message.payload as { txId?: string } | undefined)?.txId ?? "");
   const settlementTx = /^\d+\.\d+\.\d+@\d+\.\d+$/.test(txId) ? txId : undefined;
@@ -269,8 +272,8 @@ export function AgentTimeline({ job }: { job: JobTrace }) {
         <span className="flex items-center gap-1 text-cim-cyan">
           <CheckCircle2 size={12} /> JOB {shortId(job.jobId)}
         </span>
-        <span>consumer {job.consumer || "—"}</span>
-        <span>provider {job.provider || "—"}</span>
+        <span>consumer <Account id={job.consumer} /></span>
+        <span>provider <Account id={job.provider} /></span>
         {job.latencyMs !== undefined && <span>latency {(job.latencyMs / 1000).toFixed(1)}s</span>}
         <span className={`ml-auto rounded border px-2 py-0.5 font-bold uppercase ${outcome.className}`}>{outcome.label}</span>
         <p className="basis-full font-sans text-sm text-cim-muted">{outcome.money}</p>
@@ -280,6 +283,14 @@ export function AgentTimeline({ job }: { job: JobTrace }) {
           </a>
         )}
       </div>
+      {decisions.map((d) => (
+        <figure key={d.sequenceNumber} data-decision className="mb-5 rounded-lg border border-cim-violet/40 bg-cim-violet/10 p-4">
+          <figcaption className="flex items-center gap-2 font-mono text-[11px] font-bold tracking-widest text-cim-subtle">
+            <Quote size={12} /> {d.from === job.consumer ? "THE BUYER'S REASON" : "THE SELLER'S REASON"} <span className="font-normal">#{d.sequenceNumber}</span>
+          </figcaption>
+          <blockquote className="mt-2 break-words text-sm leading-6 text-cim-text">{d.text}</blockquote>
+        </figure>
+      ))}
       <TracingBeam>
         <div className="pb-8 pt-2">
           {STEP_ORDER.map((type) => (

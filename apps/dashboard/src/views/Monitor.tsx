@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { JobTrace } from "@agent-market/reputation";
 import { AgentTimeline } from "../components/AgentTimeline";
 import { OutcomeBadge, PageHead } from "../components/shared";
-import { SIMULATED } from "../lib/config";
+import { SIMULATED, nameOf } from "../lib/config";
 import type { Snapshot } from "../lib/feed";
 import { shortId } from "../lib/format";
 
@@ -43,7 +43,7 @@ export function Monitor({ snapshot }: { snapshot: Snapshot }) {
                       {j.price !== undefined && <span className="text-cim-subtle">{j.price} cr</span>}
                     </div>
                     <div className="mt-1.5 flex items-center justify-between">
-                      <span className="text-[11px] text-cim-subtle">{j.capability}</span>
+                      <span className="text-[11px] text-cim-subtle">{nameOf(j.provider) ?? j.capability}</span>
                       <OutcomeBadge job={j} />
                     </div>
                   </button>
@@ -66,7 +66,7 @@ export function Monitor({ snapshot }: { snapshot: Snapshot }) {
           </div>
           <div className="p-5">
             {job ? (
-              <AgentTimeline key={job.jobId} job={job} />
+              <AgentTimeline key={job.jobId} job={job} decisions={snapshot.decisions.get(job.jobId)} />
             ) : (
               <div className="grid min-h-[360px] place-items-center text-center text-cim-subtle">
                 <div>

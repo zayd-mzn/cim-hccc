@@ -1,7 +1,7 @@
 import { ArrowUpRight, Bot, CheckCircle2, CircleDollarSign, Database, Search } from "lucide-react";
 import { Component, Suspense, lazy, useState, type ReactNode } from "react";
 import { Empty, Metric } from "../components/shared";
-import { HASHSCAN, IDS } from "../lib/config";
+import { HASHSCAN, IDS, nameOf } from "../lib/config";
 import type { Snapshot } from "../lib/feed";
 
 // three.js outweighs the rest of the app: load it after the page is usable.
@@ -114,7 +114,8 @@ export function Marketplace({ snapshot, onMonitor }: { snapshot: Snapshot; onMon
                     <small className="text-[11px] text-cim-subtle">{p.score === null ? "UNRATED" : "REPUTATION"}</small>
                   </span>
                 </div>
-                <h3 className="mt-6 font-mono text-lg font-semibold text-cim-text">{p.accountId}</h3>
+                <h3 className="mt-6 font-mono text-lg font-semibold text-cim-text">{nameOf(p.accountId) ?? p.accountId}</h3>
+                {nameOf(p.accountId) && <p className="font-mono text-[11px] text-cim-subtle">{p.accountId}</p>}
                 <p className="mt-2 flex-1 text-xs leading-6 text-cim-muted">
                   Capabilities: {p.capabilities.join(", ")}
                 </p>
