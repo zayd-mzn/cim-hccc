@@ -1,12 +1,11 @@
-/**
- * @agent-market/mcp-server
- *
- * The Agent Market MCP server + the marketplace engine it wraps. Importable as a
- * library (createMcpServer, MarketplaceEngine) or runnable over stdio (stdio.ts).
- */
+/** @agent-market/mcp-server — the marketplace engine and the MCP server around it. */
 export * from './server.js';
 export * from './engine.js';
+export * from './errors.js';
+export * from './signature-desk.js';
+export * from './store.js';
 export * from './registry.js';
 export * from './payment.js';
 export * from './x402-gateway.js';
-export * from './sdk-engine.js';
+export * from './factories.js';
+export * from './http.js';

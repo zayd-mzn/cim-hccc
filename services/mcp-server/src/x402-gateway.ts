@@ -1,18 +1,13 @@
 /**
- * X402PaymentGateway — the PaymentGateway seam implemented with real x402
- * semantics over the AgentEscrow contract (Youssef).
+ * X402PaymentGateway — PaymentGateway with x402 semantics over AgentEscrow.
  *
- *   requirePayment → x402 PaymentRequirements for the job (the "402" challenge)
- *   pay            → fund AgentEscrow + sign the protocol `pay` message, and
- *                    encode it as the X-PAYMENT proof
- *   verify         → the full x402 verifier: signature, job/provider/slot
- *                    binding, amount, and on-chain escrow status `Held`
- *   release/refund → unchanged (inherited from EscrowPaymentGateway)
+ *   pay     → fund the escrow and sign the protocol `pay` message (the X-PAYMENT proof)
+ *   verify  → the full x402 verifier: signature, job/provider/slot binding, amount, and
+ *             the escrow actually holding the funds on the offered terms
  *
- * Drop-in: `new MarketplaceEngine({ payment: new X402PaymentGateway(escrow, hedera) })`.
  * Works with InMemoryEscrowClient locally and SdkHederaClient on testnet.
  */
-import type { EscrowClient, HederaClient } from '@agent-market/hedera-core';
+import type { EscrowClient, EscrowJob, EscrowRef, HederaClient } from '@agent-market/hedera-core';
 import {
   DEFAULT_NETWORK,
   PaymentPayloadSchema,
@@ -25,101 +20,65 @@ import {
   type PaymentPayload,
   type PaymentRequirements,
 } from '@agent-market/x402';
-import {
-  EscrowPaymentGateway,
-  type PaymentProof,
-  type PaymentRequired,
-} from './payment.js';
+import type { PaymentGateway, PaymentProof, PaymentRequired } from './payment.js';
 
-export class X402PaymentGateway extends EscrowPaymentGateway {
-  /** The provider-side terms per job, fixed when the 402 challenge is issued. */
-  private readonly terms = new Map<string, PaymentRequirements>();
-  private readonly failures = new Map<string, string>();
-
+export class X402PaymentGateway implements PaymentGateway {
   constructor(
-    escrow: EscrowClient,
+    private readonly escrow: EscrowClient,
     private readonly hedera: Pick<HederaClient, 'signMessage' | 'verifyMessage'>,
     private readonly network: string = DEFAULT_NETWORK,
-  ) {
-    super(escrow);
+  ) {}
+
+  get contractAddress(): string {
+    return this.escrow.escrowAddress;
   }
 
-  override requirePayment(input: PaymentRequired): PaymentRequired {
-    const challenge = super.requirePayment(input);
-    this.terms.set(challenge.jobId, this.toRequirements(challenge));
-    return challenge;
+  /** What an HTTP 402 body would carry for these terms. */
+  requirementsFor(terms: PaymentRequired): PaymentRequirements {
+    return buildPaymentRequirements(terms, { resource: `agent-market://jobs/${terms.jobId}`, network: this.network });
   }
 
-  /** The x402 requirements issued for a job (what an HTTP 402 body would carry). */
-  requirementsFor(jobId: string): PaymentRequirements | undefined {
-    return this.terms.get(jobId);
-  }
-
-  /** Why the last verify() of a job failed, if it did. */
-  lastFailure(jobId: string): string | undefined {
-    return this.failures.get(jobId);
-  }
-
-  override async pay(challenge: PaymentRequired, consumerAccountId: string): Promise<PaymentProof> {
-    const requirements = this.terms.get(challenge.jobId) ?? this.toRequirements(challenge);
+  async pay(terms: PaymentRequired, consumerId: string): Promise<PaymentProof> {
     const payer = createEscrowPayer({
-      payer: consumerAccountId,
+      payer: consumerId,
       escrow: this.escrow,
+      tokenId: terms.tokenId,
       sign: (accountId, message) => this.hedera.signMessage(accountId, message),
     });
-    const payMessage = await payer(requirements);
-    this.contexts.set(challenge.jobId, {
-      consumerAccountId,
-      providerAccountId: challenge.providerAccountId,
-      amount: challenge.amount,
-      contractJobRef: payMessage.payload.contractJobRef,
-    });
-    return {
-      jobId: challenge.jobId,
-      txId: payMessage.payload.txId,
-      contractJobRef: payMessage.payload.contractJobRef,
-      amount: payMessage.payload.amount,
-      x402: encodeHeader(toPaymentPayload(payMessage, this.network)),
-    };
+    const payMessage = await payer(this.requirementsFor(terms));
+    return { payMessage, x402: encodeHeader(toPaymentPayload(payMessage, this.network)) };
   }
 
-  override async verify(proof: PaymentProof): Promise<boolean> {
-    const result = await this.check(proof);
-    if (result === true) {
-      this.failures.delete(proof.jobId);
-      return true;
-    }
-    this.failures.set(proof.jobId, result);
-    return false;
-  }
-
-  private async check(proof: PaymentProof): Promise<true | string> {
-    const requirements = this.terms.get(proof.jobId);
-    if (!requirements) return 'no 402 challenge was issued for this job';
-    if (!proof.x402) return 'proof has no X-PAYMENT payload';
-
+  async verify(terms: PaymentRequired, proof: PaymentProof): Promise<string | null> {
     let payment: PaymentPayload;
     try {
       payment = decodeHeader(proof.x402, PaymentPayloadSchema) as PaymentPayload;
     } catch {
       return 'malformed X-PAYMENT payload';
     }
-    const pay = payment.payload.payMessage.payload;
-    if (pay.txId !== proof.txId || pay.contractJobRef !== proof.contractJobRef || pay.amount !== proof.amount) {
-      return 'proof fields do not match the signed pay message';
-    }
-
-    const result = await verifyPayment(payment, requirements, {
+    const result = await verifyPayment(payment, this.requirementsFor(terms), {
       escrow: this.escrow,
       verifySignature: (m) => this.hedera.verifyMessage(m),
     });
-    return result.valid ? true : result.reason;
+    return result.valid ? null : result.reason;
   }
 
-  private toRequirements(challenge: PaymentRequired): PaymentRequirements {
-    return buildPaymentRequirements(challenge, {
-      resource: `agent-market://jobs/${challenge.jobId}`,
-      network: this.network,
-    });
+  status(ref: EscrowRef): Promise<EscrowJob> {
+    return this.escrow.getJob(ref);
+  }
+  async submitDelivery(ref: EscrowRef, resultHash: string): Promise<string> {
+    return (await this.escrow.deliverJob(ref, resultHash)).txId;
+  }
+  async accept(ref: EscrowRef): Promise<string> {
+    return (await this.escrow.acceptJob(ref)).txId;
+  }
+  async dispute(ref: EscrowRef, reasonHash: string): Promise<string> {
+    return (await this.escrow.disputeJob(ref, reasonHash)).txId;
+  }
+  async claim(ref: EscrowRef): Promise<string> {
+    return (await this.escrow.claimJob(ref)).txId;
+  }
+  async refund(ref: EscrowRef): Promise<string> {
+    return (await this.escrow.refundJob(ref)).txId;
   }
 }

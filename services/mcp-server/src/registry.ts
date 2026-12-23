@@ -1,20 +1,12 @@
-/**
- * Provider registry — backs the `discover_providers` MCP tool.
- *
- * For the PoC this is an in-memory capability directory. In Model B (user-
- * connected agents, TRUST-MODEL.md) an agent would register its capability
- * profile here on connect. Sybil-resistant registration governance is explicitly
- * future work (TRUST-MODEL.md § Known gaps).
- */
+/** Provider registry — backs the `discover_providers` MCP tool. */
 
 export interface ProviderProfile {
-  /** Stable provider id (also its Hedera account id for the PoC). */
   providerId: string;
   /** Human-friendly name, e.g. "Data Provider". */
   name: string;
-  /** Capabilities this provider offers, e.g. ["dataset", "translation"]. */
+  /** What it sells, e.g. ["dataset", "translation"]. */
   capabilities: string[];
-  /** Advertised base price in credits (providers may still quote per-request). */
+  /** Advertised starting price in credits; the offer has the actual price. */
   basePrice: number;
   /** HTS token the provider prices in. */
   tokenId: string;
@@ -27,10 +19,6 @@ export class ProviderRegistry {
     this.providers.set(profile.providerId, profile);
   }
 
-  unregister(providerId: string): void {
-    this.providers.delete(providerId);
-  }
-
   get(providerId: string): ProviderProfile | undefined {
     return this.providers.get(providerId);
   }
@@ -41,9 +29,7 @@ export class ProviderRegistry {
 
   /** Providers advertising a given capability (case-insensitive). */
   findByCapability(capability: string): ProviderProfile[] {
-    const needle = capability.toLowerCase();
-    return this.all().filter((p) =>
-      p.capabilities.some((c) => c.toLowerCase() === needle),
-    );
+    const needle = capability.trim().toLowerCase();
+    return this.all().filter((p) => p.capabilities.some((c) => c.toLowerCase() === needle));
   }
 }

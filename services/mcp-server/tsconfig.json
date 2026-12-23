@@ -8,6 +8,7 @@
   "references": [
     { "path": "../../packages/protocol" },
     { "path": "../hedera-core" },
-    { "path": "../../packages/x402" }
+    { "path": "../../packages/x402" },
+    { "path": "../reputation" }
   ]
 }
