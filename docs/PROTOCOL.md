@@ -14,7 +14,8 @@ consumer ◀─ deliver ── provider   after committing the result's hash to 
 consumer ── confirm ─▶ provider   accepted (provider is paid) or disputed (funds are frozen)
 ```
 
-`decision` is not a step. It is an agent's own published reasoning, addressed to itself.
+`decision` is not a step. It is an agent's own published reasoning, addressed to itself. Our consumer publishes why it
+chose a provider before it pays; the protocol does not require it.
 
 ## Messages
 
@@ -79,6 +80,7 @@ Anyone can write to the topic, so a reader must treat each message as a claim:
 3. Take the outcome from the **escrow events**, matching consumer, provider and amount. "Delivered" and
    "paid" are only true if the contract says so.
 4. Blame an account only for messages its key provably signed.
+5. Show a `decision` only if the job's consumer or provider signed it. It proves what the agent said, not that it is true.
 
 [`services/reputation`](../services/reputation/src) implements these rules. The CLI and the dashboard both use it.
 

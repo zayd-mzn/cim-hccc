@@ -3,7 +3,7 @@
 Everything on the audit topic is read from the **public Mirror Node**. No agent databases.
 
 - Topic (testnet): `0.0.11431745` (current ids always in `.hedera-state.json`, `topicId`)
-- Credits token: `0.0.11431744` · Escrow contract: `0.0.11431806`
+- Credits token: `0.0.11431744` · Escrow contract: `0.0.11999940` (v2; the first one, `0.0.11431806`, holds older jobs)
 
 ## 1. Read the topic
 
@@ -34,7 +34,8 @@ Then `JSON.parse(atob(item.message))` gives an `HcsRecord`:
 ```
 (This is a real record: topic `0.0.11431745`, sequence 1.)
 
-- `type` ∈ `request | offer | accept | pay | deliver | confirm`: the timeline of one job. `decision` is an agent's note, not a step.
+- `type` ∈ `request | offer | accept | pay | deliver | confirm`: the timeline of one job. `decision` is an agent's note, not a step: the
+  dashboard shows it as the buyer's or seller's reason, and only if that job's own buyer or seller signed it.
 - Group by `message.jobId`. Order by **`consensus_timestamp` / `sequence_number`** (authoritative).
   `message.timestamp` is sender-claimed; do not use it for ordering.
 - Payloads: see `packages/protocol/src/messages.ts` (`offer` has price/tokenId/contractAddress,

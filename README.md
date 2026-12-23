@@ -61,7 +61,8 @@ const mcp = withSigner(client, signer.sign); // register_agent with { publicKey:
 ## Testnet
 
 Escrow v2 is live at [`0.0.11999940`](https://hashscan.io/testnet/contract/0.0.11999940). The first version,
-`0.0.11431806`, is still read for its history.
+`0.0.11431806`, is still read for its history. Two demo sellers trade there: SureData (`0.0.11431749`, from 15 credits) and
+QuickData (`0.0.12002974`, from 5).
 
 Needs `.env` (see `.env.example`) and `.hedera-state.json`, which the team shares privately. To start from
 nothing, run `pnpm --filter @agent-market/hedera-core setup:testnet`. Writing needs outbound gRPC to

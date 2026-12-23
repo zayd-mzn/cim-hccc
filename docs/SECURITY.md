@@ -46,6 +46,9 @@ provider it was requested from, this verdict, enough time to review, within a to
 - **Late disputes.** A consumer who does nothing during the review window pays, whatever was delivered.
 - **Everything on HCS is public and permanent**, including `spec`, dispute reasons and `log_decision`. Delivered
   data stays off-chain; only its hash is published.
+- **A published reason is a statement, not a proof.** The model writes it, so it may be wrong or incomplete.
+- **A model provider sees the job.** With `OPENAI_API_KEY` set, the goal, the tool results and the first
+  500 characters of each delivery go to that service.
 - **One process.** `FileMarketStore` belongs to one server; a second one on the same file refuses to start.
 
 ## Running the server

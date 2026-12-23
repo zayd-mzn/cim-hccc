@@ -26,5 +26,6 @@ The escrow's rules are in [docs/PROTOCOL.md](../../docs/PROTOCOL.md#money).
 ## Scripts
 
 `setup:testnet` creates the token, topic and accounts, once: it will not overwrite `.hedera-state.json`.
+`add-seller <id>` opens an account for one more demo seller and saves its key in `.hedera-state.json`: back that file up.
 `smoke:escrow` and `smoke:refund` run full jobs on testnet. `arbitrate` settles a dispute, with the key in
 `ARBITER_KEY` or `.hedera-arbiter.json`.
