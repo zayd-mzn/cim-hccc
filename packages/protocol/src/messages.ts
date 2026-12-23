@@ -1,52 +1,63 @@
 /**
- * Message envelope + per-type payloads.
+ * Message envelope + per-type payloads (protocol v2; see docs/PROTOCOL.md).
  *
- * Source of truth: agent-market/PROTOCOL.md (the day-1 shared contract).
- * Owner per ROLES.md: Youssef. Locked v1 (drafted by Zayd, signed off by
- * Youssef). Changing any field is a breaking change for every component.
- *
- * A single job is a fixed 5-message sequence:
+ * A job is a 5-message handshake, optionally closed by the consumer's verdict:
  *   Consumer ── request ──▶ Provider
  *   Consumer ◀── offer  ──  Provider
  *   Consumer ── accept  ──▶ Provider
- *   Consumer ── pay     ──▶ (settlement contract)   [x402: 402 → pay → retry w/ proof]
+ *   Consumer ── pay     ──▶ Provider   (funds go to AgentEscrow)
  *   Consumer ◀── deliver ── Provider
+ *   Consumer ── confirm ──▶ Provider   (accepted → escrow released | disputed)
+ *
+ * `decision` is not a handshake step: it records an agent's own reasoning.
+ *
+ * v2 is additive over v1 (new types, new optional fields), except that prices
+ * and amounts must now be whole credits: the token has 0 decimals.
  */
 import { z } from 'zod';
 
-/** The five message types that make up one job handshake. */
-export const MESSAGE_TYPES = ['request', 'offer', 'accept', 'pay', 'deliver'] as const;
+export const PROTOCOL_VERSION = 2;
+
+export const MESSAGE_TYPES = ['request', 'offer', 'accept', 'pay', 'deliver', 'confirm', 'decision'] as const;
 export type MessageType = (typeof MESSAGE_TYPES)[number];
 
 // ---------------------------------------------------------------------------
-// Per-type payloads (PROTOCOL.md § Per-type payloads)
+// Per-type payloads
 // ---------------------------------------------------------------------------
+
+/** A whole number of credits (the HTS token has 0 decimals). */
+export const CreditsSchema = z.number().int().positive();
 
 /** request — Consumer asks for a service. */
 export const RequestPayloadSchema = z.object({
   capability: z.string().min(1),
-  spec: z.record(z.unknown()),
+  spec: z.record(z.string(), z.unknown()),
 });
 export type RequestPayload = z.infer<typeof RequestPayloadSchema>;
 
 /** offer — Provider quotes a price. */
 export const OfferPayloadSchema = z.object({
-  price: z.number().nonnegative(),
+  price: CreditsSchema,
   tokenId: z.string().min(1),
   contractAddress: z.string().min(1),
-  expiresAt: z.string().datetime(),
+  /** The offer must be paid before this. */
+  expiresAt: z.iso.datetime(),
+  /** Delivery deadline = the escrow refund deadline. Absent in v1 (= expiresAt). */
+  deliverBy: z.iso.datetime().optional(),
+  /** Seconds the consumer has to accept or dispute after delivery. */
+  reviewWindow: z.number().int().positive().optional(),
 });
 export type OfferPayload = z.infer<typeof OfferPayloadSchema>;
 
 /** accept — Consumer agrees to the offer. */
 export const AcceptPayloadSchema = z.object({
-  acceptedPrice: z.number().nonnegative(),
+  acceptedPrice: CreditsSchema,
 });
 export type AcceptPayload = z.infer<typeof AcceptPayloadSchema>;
 
 /** pay — Consumer records payment into the settlement contract. */
 export const PayPayloadSchema = z.object({
-  amount: z.number().nonnegative(),
+  amount: CreditsSchema,
   txId: z.string().min(1),
   contractJobRef: z.string().min(1),
 });
@@ -59,6 +70,20 @@ export const DeliverPayloadSchema = z.object({
 });
 export type DeliverPayload = z.infer<typeof DeliverPayloadSchema>;
 
+/** confirm — Consumer's verdict on the delivery, after checking it against resultHash. */
+export const ConfirmPayloadSchema = z.object({
+  resultHash: z.string().min(1),
+  verdict: z.enum(['accepted', 'disputed']),
+  reason: z.string().max(500).optional(),
+});
+export type ConfirmPayload = z.infer<typeof ConfirmPayloadSchema>;
+
+/** decision — an agent's own rationale, addressed to itself. */
+export const DecisionPayloadSchema = z.object({
+  rationale: z.string().min(1).max(2000),
+});
+export type DecisionPayload = z.infer<typeof DecisionPayloadSchema>;
+
 /** Maps a message type to its payload type. */
 export interface PayloadByType {
   request: RequestPayload;
@@ -66,6 +91,8 @@ export interface PayloadByType {
   accept: AcceptPayload;
   pay: PayPayload;
   deliver: DeliverPayload;
+  confirm: ConfirmPayload;
+  decision: DecisionPayload;
 }
 
 const payloadSchemaByType = {
@@ -74,19 +101,21 @@ const payloadSchemaByType = {
   accept: AcceptPayloadSchema,
   pay: PayPayloadSchema,
   deliver: DeliverPayloadSchema,
+  confirm: ConfirmPayloadSchema,
+  decision: DecisionPayloadSchema,
 } as const satisfies Record<MessageType, z.ZodType>;
 
 // ---------------------------------------------------------------------------
-// Message envelope (PROTOCOL.md § Message envelope)
+// Message envelope
 // ---------------------------------------------------------------------------
 
 export const AgentMessageSchema = z.object({
   type: z.enum(MESSAGE_TYPES),
-  jobId: z.string().uuid(),
+  jobId: z.guid(),
   fromAgent: z.string().min(1), // Hedera account id of sender
   toAgent: z.string().min(1), // Hedera account id of recipient
-  timestamp: z.string().datetime(), // ISO 8601, sender-claimed (HCS gives authoritative order)
-  payload: z.record(z.unknown()),
+  timestamp: z.iso.datetime(), // ISO 8601, sender-claimed (HCS gives authoritative order)
+  payload: z.record(z.string(), z.unknown()),
   signature: z.string(), // sender signs canonical(message minus signature) with its Hedera key
 });
 

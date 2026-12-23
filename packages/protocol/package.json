@@ -1,7 +1,7 @@
 {
   "name": "@agent-market/protocol",
   "version": "0.1.0",
-  "description": "Shared message schema + HCS audit format. Every component imports this. (Owner: Youssef. Locked v1.)",
+  "description": "Shared message schema + HCS audit format. Every component imports this. (Owner: Youssef.)",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -17,6 +17,9 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
-    "zod": "3.25.76"
-  }
+    "zod": "4.6.7",
+    "@noble/hashes": "1.8.0",
+    "@noble/curves": "1.9.7"
+  },
+  "private": true
 }

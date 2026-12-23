@@ -20,8 +20,12 @@ export interface OpenAiLlmClientOptions {
   model?: string;
   /** Sampling temperature. Default 0 (deterministic tool use). */
   temperature?: number;
-  /** Request timeout (ms). Default 60s. */
+  /** Timeout for one attempt, including reading the body (ms). Default 60s. */
   timeoutMs?: number;
+  /** Extra attempts on network errors, 429 and 5xx. Default 3. */
+  retries?: number;
+  /** First backoff delay (ms), doubled each time. Default 1000. */
+  retryDelayMs?: number;
   /** Optional fetch impl (for testing). Defaults to global fetch. */
   fetchImpl?: typeof fetch;
 }
@@ -45,6 +49,8 @@ export class OpenAiLlmClient implements LlmClient {
   private readonly model: string;
   private readonly temperature: number;
   private readonly timeoutMs: number;
+  private readonly retries: number;
+  private readonly retryDelayMs: number;
   private readonly fetchImpl: typeof fetch;
 
   constructor(options: OpenAiLlmClientOptions = {}) {
@@ -60,6 +66,8 @@ export class OpenAiLlmClient implements LlmClient {
     this.model = options.model ?? process.env.OPENAI_MODEL ?? 'gpt-4o-mini';
     this.temperature = options.temperature ?? 0;
     this.timeoutMs = options.timeoutMs ?? 60_000;
+    this.retries = options.retries ?? 3;
+    this.retryDelayMs = options.retryDelayMs ?? 1000;
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
@@ -68,33 +76,11 @@ export class OpenAiLlmClient implements LlmClient {
       model: this.model,
       temperature: this.temperature,
       messages: toOaiMessages(input.messages),
-      tools: input.tools.map(toOaiTool),
-      tool_choice: 'auto' as const,
+      // The API rejects an empty tools array.
+      ...(input.tools.length ? { tools: input.tools.map(toOaiTool), tool_choice: 'auto' as const } : {}),
     };
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
-    let res: Response;
-    try {
-      res = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          authorization: `Bearer ${this.apiKey}`,
-        },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
-    } finally {
-      clearTimeout(timer);
-    }
-
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      throw new Error(`LLM request failed: ${res.status} ${res.statusText} ${text.slice(0, 500)}`);
-    }
-
-    const json = (await res.json()) as {
+    const json = (await this.post('/chat/completions', body)) as {
       choices?: Array<{ message?: OaiMessage }>;
     };
     const message = json.choices?.[0]?.message;
@@ -102,17 +88,51 @@ export class OpenAiLlmClient implements LlmClient {
 
     const toolCall = message.tool_calls?.[0];
     if (toolCall) {
-      let args: Record<string, unknown> = {};
+      const { name, arguments: raw } = toolCall.function;
       try {
-        args = toolCall.function.arguments ? JSON.parse(toolCall.function.arguments) : {};
+        const args: unknown = raw ? JSON.parse(raw) : {};
+        if (typeof args === 'object' && args !== null && !Array.isArray(args)) {
+          return { toolCall: { name, arguments: args as Record<string, unknown> } };
+        }
       } catch {
-        throw new Error(`LLM returned non-JSON tool arguments: ${toolCall.function.arguments}`);
+        // reported below
       }
-      return { toolCall: { name: toolCall.function.name, arguments: args } };
+      return { toolCall: { name, arguments: {}, invalid: `arguments must be a JSON object, got: ${raw.slice(0, 200)}` } };
     }
 
     return { content: message.content ?? '' };
   }
+
+  private async post(path: string, body: unknown): Promise<unknown> {
+    for (let attempt = 0; ; attempt += 1) {
+      let error: Error;
+      let waitMs = this.retryDelayMs * 2 ** attempt;
+      try {
+        const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${this.apiKey}` },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(this.timeoutMs),
+        });
+        if (res.ok) return await res.json();
+        const text = await res.text().catch(() => '');
+        error = new Error(`LLM request failed: ${res.status} ${res.statusText} ${text.slice(0, 500)}`);
+        if (res.status !== 429 && res.status < 500) throw new Fatal(error);
+        const retryAfter = Number(res.headers.get('retry-after'));
+        if (retryAfter > 0) waitMs = Math.min(retryAfter * 1000, 30_000);
+      } catch (err) {
+        if (err instanceof Fatal) throw err.error;
+        error = err instanceof Error ? err : new Error(String(err));
+      }
+      if (attempt >= this.retries) throw error;
+      await new Promise((r) => setTimeout(r, waitMs));
+    }
+  }
+}
+
+/** An error that another attempt will not fix. */
+class Fatal {
+  constructor(readonly error: Error) {}
 }
 
 /**

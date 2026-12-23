@@ -8,39 +8,68 @@ import { safeParseAgentMessage, type AgentMessage } from '@agent-market/protocol
 import type { InMemoryHcsLog } from '@agent-market/hedera-core';
 import { MirrorNodeClient } from './mirror.js';
 import { computeReputation } from './score.js';
+import { mirrorSignatureVerifier } from './signature.js';
 import type { EscrowEvent, ReputationConfig, ReputationReport, TopicEntry } from './types.js';
+
+export type VerifySignature = (message: AgentMessage) => Promise<boolean>;
 
 export interface ReputationSource {
   topicEntries(): Promise<TopicEntry[]>;
   escrowEvents?(): Promise<EscrowEvent[]>;
+  /** Who really signed a message. Without it, scores are marked unverified. */
+  verifySignature?: VerifySignature;
 }
 
-/** Testnet/mainnet: HCS topic + escrow logs via the Mirror Node. */
-export function mirrorSource(opts: { topicId: string; escrowContractId?: string; mirror?: MirrorNodeClient }): ReputationSource {
+/** Testnet/mainnet: topic, escrow logs and account keys, all via the Mirror Node. */
+export function mirrorSource(opts: {
+  topicId: string;
+  /** All escrow contracts whose settlements count (current + previous deployments). */
+  escrowContractIds?: string[];
+  mirror?: MirrorNodeClient;
+}): ReputationSource {
   const mirror = opts.mirror ?? new MirrorNodeClient();
+  const contracts = opts.escrowContractIds ?? [];
   return {
     topicEntries: () => mirror.topicEntries(opts.topicId),
-    escrowEvents: opts.escrowContractId ? () => mirror.escrowEvents(opts.escrowContractId!) : undefined,
+    escrowEvents: contracts.length
+      ? async () => (await Promise.all(contracts.map((id) => mirror.escrowEvents(id)))).flat()
+      : undefined,
+    verifySignature: mirrorSignatureVerifier(mirror),
   };
 }
 
 /** Local runs: the in-memory HCS log (same shape the Mirror Node serves). */
-export function hcsLogSource(log: InMemoryHcsLog, topicId?: string, escrowEvents?: () => EscrowEvent[]): ReputationSource {
+export function hcsLogSource(
+  log: InMemoryHcsLog,
+  opts: { topicId?: string; escrowEvents?: () => readonly EscrowEvent[]; verifySignature?: VerifySignature } = {},
+): ReputationSource {
+  const { escrowEvents } = opts;
   return {
     topicEntries: async () =>
-      log.history(topicId).map((e) => ({
+      log.history(opts.topicId).map((e) => ({
         sequenceNumber: e.sequenceNumber,
         consensusTimestamp: e.consensusTimestamp,
         record: e.record,
       })),
-    escrowEvents: escrowEvents ? async () => escrowEvents() : undefined,
+    escrowEvents: escrowEvents ? async () => [...escrowEvents()] : undefined,
+    verifySignature: opts.verifySignature,
   };
+}
+
+/** Sequence numbers of the entries whose signature checks out. */
+export async function verifiedSequences(entries: readonly TopicEntry[], verify: VerifySignature): Promise<Set<number>> {
+  const verified = new Set<number>();
+  await Promise.all(
+    entries.map(async (e) => {
+      const parsed = safeParseAgentMessage((e.record as { message?: unknown } | null)?.message);
+      if (parsed.success && (await verify(parsed.message))) verified.add(e.sequenceNumber);
+    }),
+  );
+  return verified;
 }
 
 export interface ReputationEngineOptions {
   source: ReputationSource;
-  /** e.g. HederaClient.verifyMessage. When set, records with bad signatures become anomalies. */
-  verifySignature?: (message: AgentMessage) => Promise<boolean>;
   config?: Partial<ReputationConfig>;
   /** Clock for deadline checks (ms). Defaults to Date.now. */
   now?: () => number;
@@ -50,34 +79,14 @@ export class ReputationEngine {
   constructor(private readonly opts: ReputationEngineOptions) {}
 
   async compute(): Promise<ReputationReport> {
-    const [entries, escrowEvents] = await Promise.all([
-      this.opts.source.topicEntries(),
-      this.opts.source.escrowEvents?.() ?? Promise.resolve(undefined),
-    ]);
-    const invalidSignatures = this.opts.verifySignature ? await this.badSignatures(entries) : undefined;
+    const { source } = this.opts;
+    const [entries, escrowEvents] = await Promise.all([source.topicEntries(), source.escrowEvents?.()]);
     return computeReputation({
       entries,
       escrowEvents,
-      invalidSignatures,
+      verifiedSignatures: source.verifySignature ? await verifiedSequences(entries, source.verifySignature) : undefined,
       now: (this.opts.now ?? Date.now)(),
       config: this.opts.config,
     });
-  }
-
-  /** Score for one provider account (undefined if it has no jobs). */
-  async scoreOf(accountId: string): Promise<number | undefined> {
-    return (await this.compute()).providers.find((p) => p.accountId === accountId)?.score;
-  }
-
-  private async badSignatures(entries: TopicEntry[]): Promise<Set<number>> {
-    const bad = new Set<number>();
-    await Promise.all(
-      entries.map(async (e) => {
-        const msg = (e.record as { message?: unknown } | null)?.message;
-        const parsed = safeParseAgentMessage(msg);
-        if (parsed.success && !(await this.opts.verifySignature!(parsed.message))) bad.add(e.sequenceNumber);
-      }),
-    );
-    return bad;
   }
 }

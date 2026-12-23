@@ -29,7 +29,7 @@ export const PaymentRequirementsSchema = z.object({
   scheme: z.literal(HEDERA_ESCROW_SCHEME),
   network: z.string().min(1),
   /** Integer amount of `asset` (credits token has 0 decimals), as a string per x402. */
-  maxAmountRequired: z.string().regex(/^\d+$/),
+  maxAmountRequired: z.string().regex(/^[1-9]\d{0,14}$/),
   resource: z.string().min(1),
   description: z.string(),
   mimeType: z.string(),
@@ -39,13 +39,15 @@ export const PaymentRequirementsSchema = z.object({
   /** HTS token id of the credits token. */
   asset: z.string().min(1),
   extra: z.object({
-    jobId: z.string().uuid(),
+    jobId: z.guid(),
     /** Escrow contract id/address to fund (offer.contractAddress). */
     contractAddress: z.string().min(1),
     /** "0x" + sha256(jobId): the escrow slot to fund. */
     contractJobRef: z.string().regex(/^0x[0-9a-f]{64}$/),
     /** Unix seconds; the escrow refunds the payer after this if undelivered. */
     deadline: z.number().int().positive(),
+    /** Seconds the payer has to accept or dispute after delivery. */
+    reviewWindow: z.number().int().positive(),
   }),
 });
 export type PaymentRequirements = z.infer<typeof PaymentRequirementsSchema>;
@@ -94,7 +96,7 @@ export function encodeHeader(value: unknown): string {
 }
 
 /** Decode a base64(JSON) header and validate it. Throws on malformed input. */
-export function decodeHeader<T>(header: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>): T {
+export function decodeHeader<T>(header: string, schema: z.ZodType<T>): T {
   const json: unknown = JSON.parse(Buffer.from(header, 'base64').toString('utf8'));
   return schema.parse(json);
 }

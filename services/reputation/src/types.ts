@@ -5,6 +5,9 @@
  * serves them) and AgentEscrow contract events. Never agent memory.
  */
 import type { AgentMessage } from '@agent-market/protocol';
+import type { EscrowEvent, EscrowEventKind, EscrowStatus } from '@agent-market/hedera-core';
+
+export type { EscrowEvent, EscrowEventKind };
 
 /** One HCS topic message: consensus metadata + the decoded (unvalidated) record. */
 export interface TopicEntry {
@@ -15,21 +18,16 @@ export interface TopicEntry {
   record: unknown;
 }
 
-export type EscrowEventKind = 'JobFunded' | 'JobReleased' | 'JobRefunded';
-
-/** An AgentEscrow event, keyed by the escrow slot ("0x" + sha256(jobId)). */
-export interface EscrowEvent {
-  kind: EscrowEventKind;
-  contractJobRef: string;
-  amount: number;
-  consensusTimestamp: string;
-}
-
-/** Why a record was not accepted into a job, attributed to its sender when known. */
+/** A record that was not accepted into a job. */
 export interface Anomaly {
   sequenceNumber: number;
-  /** Sender account, if the record parsed far enough to know it. */
+  /**
+   * The account that PROVABLY sent it (valid signature). Only this account is penalised.
+   * Absent when nobody can be held responsible: anyone can write a message naming someone else.
+   */
   agent?: string;
+  /** The account the message claims to be from, proven or not. */
+  claimedAgent?: string;
   jobId?: string;
   reason: string;
 }
@@ -42,15 +40,21 @@ export interface JobStep {
 }
 
 export type JobOutcome =
-  /** Delivered (and not refunded). Counts for the provider. */
+  /** The provider was paid by the escrow. Counts for the provider. */
   | 'completed'
-  /** Escrow refunded to the consumer. Counts against the provider. */
+  /** Escrow returned the funds. Counts against the provider. */
   | 'refunded'
   /** Paid, never delivered, deadline passed. Counts against the provider. */
   | 'expired'
   /** Paid, not delivered yet, deadline not reached. Not scored. */
   | 'in-progress'
-  /** Stopped before payment (no offer, or consumer walked away). Not scored. */
+  /** Delivered, waiting for the consumer's verdict. Not scored. */
+  | 'in-review'
+  /** Consumer disputed; the arbiter has not decided. Not scored. */
+  | 'disputed'
+  /** A `pay` message without matching escrow funds. Not scored. */
+  | 'unfunded'
+  /** Stopped before payment. Not scored. */
   | 'abandoned';
 
 export interface JobTrace {
@@ -63,21 +67,29 @@ export interface JobTrace {
   outcome: JobOutcome;
   /** request → deliver, consensus time. */
   latencyMs?: number;
-  /** offer.expiresAt in ms (the escrow deadline). */
+  /** When the offer had to be paid by, ms. */
+  offerExpiresAt?: number;
+  /** Delivery (= escrow refund) deadline, ms. */
   deadlineAt?: number;
-  escrow?: 'Held' | 'Released' | 'Refunded';
+  /** From contract events; undefined if none matched this job. */
+  escrow?: Exclude<EscrowStatus, 'None'>;
+  /** When the escrow was funded, ms. */
+  fundedAt?: number;
 }
 
 export interface ProviderReputation {
   accountId: string;
-  /** 0–100. */
-  score: number;
+  /** 0–100, or null while no job has been settled either way. */
+  score: number | null;
   completed: number;
   refunded: number;
   expired: number;
+  /** Paid jobs not settled yet: in progress, in review or disputed. */
   inProgress: number;
   abandoned: number;
   anomalies: number;
+  /** Different consumers with a completed job. */
+  distinctConsumers: number;
   /** Credits earned on completed jobs. */
   volume: number;
   medianLatencyMs?: number;
@@ -96,12 +108,17 @@ export interface ConsumerStats {
   paid: number;
   /** paid / accepted (1 when nothing accepted). */
   paymentRate: number;
+  disputes: number;
   anomalies: number;
 }
 
 export interface ReputationReport {
   /** Consensus time of the newest record considered (ms), for "as of". */
   asOf?: number;
+  /** False: messages may be forged, so treat scores as indicative only. */
+  signaturesVerified: boolean;
+  /** False: outcomes are what agents claim, not what the escrow paid. */
+  settlementVerified: boolean;
   providers: ProviderReputation[];
   consumers: ConsumerStats[];
   jobs: JobTrace[];
@@ -114,10 +131,10 @@ export interface ReputationConfig {
   /** Beta prior for reliability (pseudo-successes / pseudo-failures). */
   priorSuccess: number;
   priorFailure: number;
-  /** Completed jobs at which experience reaches ~63%. */
+  /** Effective completed jobs at which experience reaches ~63%. */
   confidenceJobs: number;
   weights: { reliability: number; speed: number; experience: number };
-  /** Score multiplier lost per anomaly attributed to the provider. */
+  /** Score multiplier lost per anomaly proven against the provider. */
   anomalyPenalty: number;
 }
 

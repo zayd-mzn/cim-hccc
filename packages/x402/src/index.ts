@@ -2,6 +2,7 @@
  * @agent-market/x402 — HTTP 402 Payment Required over Hedera escrow (Youssef).
  *
  *   Provider:  withX402(...)            → answers 402 until a valid proof arrives
+ *              serveDeliverable(...)    → the same, plus on-chain delivery of the result hash
  *   Consumer:  fetchWithX402(...)       → 402 → pay → retry with X-PAYMENT
  *              createEscrowPayer(...)   → funds AgentEscrow + signs the `pay` message
  *   Both:      verifyPayment(...)       → the checks a proof must pass

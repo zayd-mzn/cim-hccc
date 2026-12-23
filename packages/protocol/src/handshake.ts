@@ -5,11 +5,13 @@
  * for each step of the request → offer → accept → pay → deliver sequence.
  * Signing is done by the caller via the hedera-core wrapper (it holds the key).
  *
- * Source of truth: agent-market/PROTOCOL.md § The handshake.
+ * Source of truth: docs/PROTOCOL.md.
  */
 import type {
   AgentMessage,
   AcceptPayload,
+  ConfirmPayload,
+  DecisionPayload,
   DeliverPayload,
   OfferPayload,
   PayPayload,
@@ -60,8 +62,17 @@ export function buildDeliver(id: MessageIdentity, payload: DeliverPayload): Agen
   return { ...base('deliver', id), payload, signature: UNSIGNED };
 }
 
+export function buildConfirm(id: MessageIdentity, payload: ConfirmPayload): AgentMessage<'confirm'> {
+  return { ...base('confirm', id), payload, signature: UNSIGNED };
+}
+
+/** A decision is addressed to its own author. */
+export function buildDecision(id: Omit<MessageIdentity, 'toAgent'>, payload: DecisionPayload): AgentMessage<'decision'> {
+  return { ...base('decision', { ...id, toAgent: id.fromAgent }), payload, signature: UNSIGNED };
+}
+
 /**
  * The canonical order of the 5-message handshake. Used by verifiers/tests to
- * assert a job followed the protocol.
+ * assert a job followed the protocol. `confirm` may follow `deliver`.
  */
 export const HANDSHAKE_ORDER = ['request', 'offer', 'accept', 'pay', 'deliver'] as const;

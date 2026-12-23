@@ -13,26 +13,24 @@ import type { AgentMessage } from './messages.js';
  *
  *   contractJobRef(jobId) = "0x" + sha256(jobId)
  *
- * Locked with Abdellah (AgentEscrow stores jobs under this key, and the
- * JobFunded/JobReleased/JobRefunded events carry it as `jobId`). It is the value
- * of `PayPayload.contractJobRef`.
+ * AgentEscrow stores a job under (consumer, contractJobRef) and every escrow
+ * event carries both. It is the value of `PayPayload.contractJobRef`.
  */
 export function contractJobRef(jobId: string): string {
   return `0x${sha256Hex(jobId)}`;
 }
 
-/** Prefix the MCP `log_decision` tool uses for `deliver.resultLocation`. */
+/** v1 only: prefix `log_decision` used in `deliver.resultLocation`. */
 export const DECISION_LOCATION_PREFIX = 'decision:';
 
 /**
  * Whether a message is an agent decision note rather than a handshake step.
- *
- * For the PoC, `log_decision` writes a `deliver`-shaped envelope addressed to
- * the agent itself with `resultLocation = "decision:<jobId>"`. Readers that
- * reconstruct jobs (reputation, dashboard timeline) must skip these, or a
- * decision would look like a delivery.
+ * v2 has a dedicated `decision` type. v1 disguised decisions as a self-addressed
+ * `deliver` with `resultLocation = "decision:<jobId>"`; still recognised so old
+ * records are not mistaken for deliveries.
  */
 export function isDecisionRecord(message: AgentMessage): boolean {
+  if (message.type === 'decision') return true;
   if (message.type !== 'deliver') return false;
   const location = (message.payload as { resultLocation?: unknown }).resultLocation;
   return (
@@ -52,4 +50,5 @@ export const SENDER_ROLE = {
   accept: 'consumer',
   pay: 'consumer',
   deliver: 'provider',
-} as const satisfies Record<AgentMessage['type'], 'consumer' | 'provider'>;
+  confirm: 'consumer',
+} as const satisfies Record<Exclude<AgentMessage['type'], 'decision'>, 'consumer' | 'provider'>;

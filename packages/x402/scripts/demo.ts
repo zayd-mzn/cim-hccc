@@ -9,13 +9,14 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { randomUUID } from 'node:crypto';
+import { sha256Hex } from '@agent-market/protocol';
 import { InMemoryEscrowClient, InMemoryHederaClient } from '@agent-market/hedera-core';
 import {
   PaymentRequiredResponseSchema,
   buildPaymentRequirements,
   createEscrowPayer,
   fetchWithX402,
-  withX402,
+  serveDeliverable,
   type PaymentRequirements,
 } from '../src/index.js';
 
@@ -29,17 +30,12 @@ async function main(): Promise<void> {
 
   const offers = new Map<string, PaymentRequirements>();
   const server = createServer(
-    withX402(
-      {
-        escrow,
-        verifySignature: (m) => hedera.verifyMessage(m),
-        requirements: (req) => offers.get(/^\/jobs\/([^/]+)\/result$/.exec(req.url ?? '')?.[1] ?? '') ?? null,
-      },
-      (_req, res) => {
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ dataset: [{ city: 'Rabat', aqi: 41 }, { city: 'Casablanca', aqi: 57 }] }));
-      },
-    ),
+    serveDeliverable({
+      escrow,
+      verifySignature: (m) => hedera.verifyMessage(m),
+      requirements: (req) => offers.get(/^\/jobs\/([^/]+)\/result$/.exec(req.url ?? '')?.[1] ?? '') ?? null,
+      produce: () => JSON.stringify({ dataset: [{ city: 'Rabat', aqi: 41 }, { city: 'Casablanca', aqi: 57 }] }),
+    }),
   );
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const port = (server.address() as AddressInfo).port;
@@ -56,6 +52,7 @@ async function main(): Promise<void> {
         contractAddress: escrow.escrowAddress,
         providerAccountId: provider.accountId,
         deadline: Math.floor(Date.now() / 1000) + 300,
+        reviewWindow: 600,
       },
       { resource: url, description: 'Air-quality dataset' },
     ),
@@ -67,17 +64,20 @@ async function main(): Promise<void> {
   console.log(`   ← ${bare.status} Payment Required: ${challenge.accepts[0]!.maxAmountRequired} credits to ${challenge.accepts[0]!.payTo} via ${challenge.accepts[0]!.scheme}`);
 
   console.log('\n2) Consumer pays into escrow and retries with X-PAYMENT');
-  const payer = createEscrowPayer({ payer: consumer.accountId, escrow, sign: (a, m) => hedera.signMessage(a, m), maxAmount: 50 });
+  const payer = createEscrowPayer({ payer: consumer.accountId, escrow, tokenId, sign: (a, m) => hedera.signMessage(a, m), maxAmount: 50 });
   const { response, payment } = await fetchWithX402(url, {}, { pay: payer });
-  console.log(`   ← ${response.status}`, await response.json());
+  const data = await response.text();
+  console.log(`   ← ${response.status} ${data}`);
   console.log(`   settlement: tx ${payment?.settlement?.txId} payer ${payment?.settlement?.payer}`);
 
-  const job = await escrow.getJob(jobId);
-  console.log(`\n3) Escrow ${job.status}: ${job.amount} credits locked until the provider delivers`);
-  console.log(`   consumer balance ${await hedera.balanceOf(consumer.accountId)}, provider ${await hedera.balanceOf(provider.accountId)}`);
+  const ref = { jobId, consumerId: consumer.accountId, providerId: provider.accountId };
+  const job = await escrow.getJob(ref);
+  console.log(`\n3) Escrow is ${job.status}: hash committed, provider not paid yet (balance ${await hedera.balanceOf(provider.accountId)})`);
 
-  await escrow.deliverJob(jobId, provider.accountId, 'c'.repeat(64));
-  console.log(`\n4) Delivered → escrow ${(await escrow.getJob(jobId)).status}; provider balance ${await hedera.balanceOf(provider.accountId)}\n`);
+  const intact = sha256Hex(data) === job.resultHash;
+  console.log(`\n4) Consumer hashes what it received: ${intact ? 'matches' : 'DOES NOT match'} the escrow → ${intact ? 'accept' : 'dispute'}`);
+  await (intact ? escrow.acceptJob(ref) : escrow.disputeJob(ref, sha256Hex('hash mismatch')));
+  console.log(`   escrow ${(await escrow.getJob(ref)).status}; provider balance ${await hedera.balanceOf(provider.accountId)}, consumer ${await hedera.balanceOf(consumer.accountId)}\n`);
   server.close();
 }
 

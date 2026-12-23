@@ -4,7 +4,7 @@
  *
  *   pnpm reputation                 # ids from .hedera-state.json (repo root)
  *   pnpm reputation -- --json       # full report as JSON
- *   pnpm reputation -- --topic 0.0.X --escrow 0.0.Y [--mirror URL]
+ *   pnpm reputation -- --topic 0.0.X --escrow 0.0.Y[,0.0.Z] [--mirror URL]
  *
  * Read-only: needs HTTPS to the Mirror Node, no keys.
  */
@@ -18,7 +18,7 @@ function arg(name: string): string | undefined {
   return i >= 0 ? process.argv[i + 1] : undefined;
 }
 
-function findState(): { topicId?: string; escrow?: { contractId?: string } } {
+function findState(): { topicId?: string; escrow?: { contractId?: string }; previousEscrows?: { contractId?: string }[] } {
   let dir = resolve(process.cwd());
   for (;;) {
     const p = join(dir, '.hedera-state.json');
@@ -36,11 +36,14 @@ function secs(ms: number | undefined): string {
 async function main(): Promise<void> {
   const state = findState();
   const topicId = arg('topic') ?? state.topicId;
-  const escrowContractId = arg('escrow') ?? state.escrow?.contractId;
+  const escrowArg = arg('escrow');
+  const escrowContractIds = escrowArg
+    ? escrowArg.split(',')
+    : [state.escrow, ...(state.previousEscrows ?? [])].flatMap((e) => (e?.contractId ? [e.contractId] : []));
   if (!topicId) throw new Error('no topic id: pass --topic or put .hedera-state.json in the repo root');
 
   const mirror = new MirrorNodeClient(arg('mirror') ?? TESTNET_MIRROR);
-  const engine = new ReputationEngine({ source: mirrorSource({ topicId, escrowContractId, mirror }) });
+  const engine = new ReputationEngine({ source: mirrorSource({ topicId, escrowContractIds, mirror }) });
   const report = await engine.compute();
 
   if (process.argv.includes('--json')) {
@@ -48,16 +51,18 @@ async function main(): Promise<void> {
     return;
   }
 
-  console.log(`\nAgent Market reputation — topic ${topicId}${escrowContractId ? `, escrow ${escrowContractId}` : ''}`);
-  console.log(`as of ${report.asOf ? new Date(report.asOf).toISOString() : 'n/a'} · ${report.jobs.length} jobs · ${report.anomalies.length} anomalies\n`);
+  console.log(`\nAgent Market reputation — topic ${topicId}${escrowContractIds.length ? `, escrow ${escrowContractIds.join(', ')}` : ''}`);
+  console.log(`as of ${report.asOf ? new Date(report.asOf).toISOString() : 'n/a'} · ${report.jobs.length} jobs · ${report.anomalies.length} anomalies`);
+  console.log(`signatures checked against on-ledger keys · settlement ${report.settlementVerified ? 'taken from escrow events' : 'NOT verified (no --escrow)'}\n`);
   console.table(
     report.providers.map((p) => ({
       provider: p.accountId,
-      score: p.score,
+      score: p.score ?? 'unrated',
       completed: p.completed,
+      consumers: p.distinctConsumers,
       refunded: p.refunded,
       expired: p.expired,
-      'in progress': p.inProgress,
+      open: p.inProgress,
       anomalies: p.anomalies,
       'median latency': secs(p.medianLatencyMs),
       volume: p.volume,
@@ -67,7 +72,7 @@ async function main(): Promise<void> {
     console.table(report.consumers.map((c) => ({ consumer: c.accountId, accepted: c.accepted, paid: c.paid, anomalies: c.anomalies })));
   }
   for (const a of report.anomalies.slice(0, 20)) {
-    console.log(`  ! #${a.sequenceNumber} ${a.agent ?? '?'}: ${a.reason}`);
+    console.log(`  ! #${a.sequenceNumber} ${a.agent ?? `unproven sender (claims ${a.claimedAgent ?? '?'})`}: ${a.reason}`);
   }
 }
 
