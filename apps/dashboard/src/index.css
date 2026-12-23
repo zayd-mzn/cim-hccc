@@ -20,8 +20,8 @@
 
   --cim-text: #f6f9ff;
   --cim-muted: #9badc9;
-  --cim-subtle: #627594;
-  --cim-faint: #3f526f;
+  --cim-subtle: #8598b8;
+  --cim-faint: #7d90b0;
 
   --cim-cyan: #18d5f2;
   --cim-cyan-hover: #67e8f9;
@@ -61,17 +61,17 @@
 
   --cim-text: #081225;
   --cim-muted: #516582;
-  --cim-subtle: #71829b;
-  --cim-faint: #9caac0;
+  --cim-subtle: #596b86;
+  --cim-faint: #63748d;
 
-  --cim-cyan: #0891b2;
-  --cim-cyan-hover: #0e7490;
+  --cim-cyan: #0e7490;
+  --cim-cyan-hover: #155e75;
   --cim-blue: #2563eb;
   --cim-violet: #7c3aed;
   --cim-violet-soft: #6d28d9;
   --cim-on-accent: #ffffff;
 
-  --cim-success: #059669;
+  --cim-success: #047857;
   --cim-warning: #b45309;
   --cim-danger: #e11d48;
 
@@ -104,11 +104,15 @@
   --color-cim-danger: var(--cim-danger);
 }
 
+/* In the base layer so that utility classes can override it. */
+@layer base {
 * { box-sizing: border-box; }
 html { background: var(--cim-canvas); }
 body { min-width: 320px; min-height: 100vh; margin: 0; background: var(--cim-canvas); }
 button, input, textarea, select { font: inherit; }
 button { cursor: pointer; }
+}
+:focus-visible { outline: 2px solid var(--cim-cyan); outline-offset: 2px; }
 ::selection { color: var(--cim-on-accent); background: var(--cim-cyan); }
 
 .brand-gradient-text {

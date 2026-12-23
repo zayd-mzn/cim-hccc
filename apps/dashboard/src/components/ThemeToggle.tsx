@@ -65,7 +65,7 @@ export function ThemeToggle() {
           <Sun size={15} className="text-cim-warning" aria-hidden="true" />
         )}
       </span>
-      <span className="hidden text-[9px] font-bold tracking-[.1em] lg:inline">
+      <span className="hidden text-[11px] font-bold tracking-[.1em] lg:inline">
         {theme === "dark" ? "DARK" : "LIGHT"}
       </span>
     </button>

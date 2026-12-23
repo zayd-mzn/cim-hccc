@@ -1,24 +1,27 @@
 import { motion, useScroll, useSpring, useTransform } from "framer-motion";
 import {
-  ArrowUpRight,
   CheckCircle2,
   CheckCheck,
   ChevronDown,
   ChevronRight,
   Clock,
   Database,
-  FileCheck2,
   HandCoins,
-  Radio,
   Send,
   ShieldCheck,
+  Scale,
   Tag,
 } from "lucide-react";
 import { useRef, useState } from "react";
-import type { JobView, StepType } from "../lib/mirror";
+import type { JobTrace } from "@agent-market/reputation";
+import { HASHSCAN, SIMULATED } from "../lib/config";
+import { outcomeOf, shortId, utc } from "../lib/format";
 
 // ── per-step presentation ──────────────────────────────────────────────────
-// Maps our 5 handshake message types to the timeline's visual language.
+// Maps the handshake message types to the timeline's visual language.
+
+const STEP_ORDER = ["request", "offer", "accept", "pay", "deliver", "confirm"] as const;
+type StepType = (typeof STEP_ORDER)[number];
 
 interface StepMeta {
   label: string;
@@ -65,20 +68,28 @@ const STEP_META: Record<StepType, StepMeta> = {
     icon: HandCoins,
     dotColor: "var(--cim-warning)",
     statusClass: "text-cim-warning bg-cim-warning/10 border-cim-warning/30",
-    blurb: "Consumer funded the AgentEscrow contract. Credits are HELD, not yet released.",
+    blurb: "Consumer locked the price in the AgentEscrow contract. The provider is not paid yet.",
   },
   deliver: {
     label: "NODE 05",
-    title: "Delivery + Release",
+    title: "Delivery",
     method: "deliver → consumer",
     icon: Database,
     dotColor: "var(--cim-success)",
     statusClass: "text-cim-success bg-cim-success/10 border-cim-success/30",
-    blurb: "Provider delivered the result hash. Escrow RELEASED the held credits.",
+    blurb: "Provider committed the hash of its result on-chain. The consumer can now check it.",
+  },
+  confirm: {
+    label: "NODE 06",
+    title: "Consumer Verdict",
+    method: "confirm → provider",
+    icon: Scale,
+    dotColor: "var(--cim-violet)",
+    statusClass: "text-cim-violet-soft bg-cim-violet/10 border-cim-violet/30",
+    blurb: "Consumer accepted or disputed the delivery. If it stays silent, the provider is paid when the review ends.",
   },
 };
 
-const STEP_ORDER: StepType[] = ["request", "offer", "accept", "pay", "deliver"];
 
 // ── tracing beam (unchanged visual) ─────────────────────────────────────────
 function TracingBeam({ children }: { children: React.ReactNode }) {
@@ -113,8 +124,10 @@ function PayloadBlock({ payload }: { payload: unknown }) {
   return (
     <div className="mt-4 overflow-hidden rounded border border-cim-border">
       <button
+        type="button"
+        aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-2 bg-cim-surface-2/80 px-3 py-2 text-left font-mono text-[9px] font-bold uppercase tracking-widest text-cim-subtle transition hover:text-cim-text"
+        className="flex w-full items-center gap-2 bg-cim-surface-2/80 px-3 py-2 text-left font-mono text-[11px] font-bold uppercase tracking-widest text-cim-subtle transition hover:text-cim-text"
       >
         {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
         SIGNED HCS PAYLOAD
@@ -123,7 +136,7 @@ function PayloadBlock({ payload }: { payload: unknown }) {
         <motion.pre
           initial={{ opacity: 0, height: 0 }}
           animate={{ opacity: 1, height: "auto" }}
-          className="overflow-x-auto bg-cim-canvas/90 p-4 font-mono text-[10px] leading-5 text-cim-text"
+          className="overflow-x-auto bg-cim-canvas/90 p-4 font-mono text-xs leading-5 text-cim-text"
         >
           {JSON.stringify(payload, null, 2)}
         </motion.pre>
@@ -156,25 +169,18 @@ function metaFor(type: StepType, payload: Record<string, unknown>): Record<strin
         "Result hash": String(payload.resultHash ?? "—").slice(0, 18) + "…",
         Location: String(payload.resultLocation ?? "—"),
       };
+    case "confirm":
+      return { Verdict: String(payload.verdict ?? "—"), ...(payload.reason ? { Reason: String(payload.reason) } : {}) };
   }
 }
 
 // ── single timeline node ──────────────────────────────────────────────────────
-function TimelineNode({
-  type,
-  index,
-  job,
-}: {
-  type: StepType;
-  index: number;
-  job: JobView;
-}) {
+function TimelineNode({ type, job }: { type: StepType; job: JobTrace }) {
   const meta = STEP_META[type];
   const Icon = meta.icon;
   const step = job.steps[type];
   const present = !!step;
 
-  const ts = step ? new Date(step.consensusMs).toISOString().replace("T", " ").slice(0, 19) : "";
   const payload = (step?.message.payload ?? {}) as Record<string, unknown>;
 
   return (
@@ -208,85 +214,76 @@ function TimelineNode({
               <Icon size={17} />
             </span>
             <div>
-              <div className="font-mono text-[8px] font-bold tracking-[.18em] text-cim-subtle">{meta.label}</div>
+              <div className="font-mono text-[11px] font-bold tracking-[.18em] text-cim-subtle">{meta.label}</div>
               <h3 className="mt-0.5 text-base font-semibold text-cim-text">{meta.title}</h3>
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <span className={`rounded border px-2 py-0.5 font-mono text-[8px] font-bold tracking-widest ${meta.statusClass}`}>
-              {present ? "CONFIRMED" : "PENDING"}
+            <span className={`rounded border px-2 py-0.5 font-mono text-[11px] font-bold tracking-widest ${meta.statusClass}`}>
+              {present ? `#${step.sequenceNumber}` : "NOT SENT"}
             </span>
-            {present && step!.hashOk && (
-              <span className="flex items-center gap-1 rounded border border-cim-success/40 bg-cim-success/10 px-1.5 py-0.5 font-mono text-[7px] font-bold tracking-widest text-cim-success">
-                <ShieldCheck size={9} /> HASH OK
-              </span>
-            )}
-            {present && !step!.hashOk && (
-              <span className="rounded border border-cim-danger/40 bg-cim-danger/10 px-1.5 py-0.5 font-mono text-[7px] font-bold tracking-widest text-cim-danger">
-                HASH MISMATCH
+            {present && (
+              <span className="flex items-center gap-1 rounded border border-cim-success/40 bg-cim-success/10 px-1.5 py-0.5 font-mono text-[11px] font-bold tracking-widest text-cim-success">
+                <ShieldCheck size={11} /> {SIMULATED ? "SAMPLE" : "SIGNATURE OK"}
               </span>
             )}
             {present && (
-              <span className="flex items-center gap-1 font-mono text-[8px] text-cim-subtle">
-                <Radio size={10} className="animate-pulse" style={{ color: meta.dotColor }} />
-                {ts}
+              <span className="flex items-center gap-1 font-mono text-[11px] text-cim-subtle">
+                <Clock size={11} /> {utc(step.at)}
               </span>
             )}
           </div>
         </div>
 
-        <div className="mb-4 inline-block rounded bg-cim-surface-2 px-3 py-1.5 font-mono text-[9px] text-cim-text">
+        <div className="mb-4 inline-block rounded bg-cim-surface-2 px-3 py-1.5 font-mono text-[11px] text-cim-text">
           &gt; {meta.method}
         </div>
 
         <p className="mb-4 text-sm leading-6 text-cim-muted">{meta.blurb}</p>
 
         {present && (
-          <div className="mb-1 grid grid-cols-2 gap-x-4 gap-y-2 border-t border-cim-border/60 pt-4 font-mono text-[9px]">
+          <div className="mb-1 grid gap-x-4 sm:grid-cols-2 gap-y-2 border-t border-cim-border/60 pt-4 font-mono text-[11px]">
             {Object.entries(metaFor(type, payload)).map(([k, v]) => (
               <div key={k}>
                 <span className="text-cim-faint">{k}: </span>
-                <span className="text-cim-text">{v}</span>
+                <span className="break-words text-cim-text">{v}</span>
               </div>
             ))}
           </div>
         )}
 
-        {present && type === "deliver" && (
-          <div className="mt-4 inline-flex items-center gap-1.5 rounded border border-cim-success/30 bg-cim-success/10 px-3 py-1.5 font-mono text-[9px] font-bold text-cim-success">
-            <FileCheck2 size={11} /> Escrow released to provider
-          </div>
-        )}
-
-        <div className="mt-4 flex items-center gap-2 border-t border-cim-border/60 pt-3 font-mono text-[8px] text-cim-faint">
-          <Clock size={9} />
-          <span>STEP {index + 1} OF {STEP_ORDER.length}</span>
-          <ArrowUpRight size={9} className="ml-auto" />
-        </div>
-
-        {present && <PayloadBlock payload={step!.message.payload} />}
+        {present && <PayloadBlock payload={step.message.payload} />}
       </div>
     </motion.div>
   );
 }
 
 // ── exported component ────────────────────────────────────────────────────────
-export function AgentTimeline({ job }: { job: JobView }) {
+export function AgentTimeline({ job }: { job: JobTrace }) {
+  const outcome = outcomeOf(job);
+  const txId = String((job.steps.pay?.message.payload as { txId?: string } | undefined)?.txId ?? "");
+  const settlementTx = /^\d+\.\d+\.\d+@\d+\.\d+$/.test(txId) ? txId : undefined;
   return (
-    <div className="h-[calc(100vh-140px)] overflow-y-auto pr-2">
-      <div className="mb-5 flex flex-wrap items-center gap-3 rounded-lg border border-cim-border bg-cim-surface-2/60 p-4 font-mono text-[9px] text-cim-subtle">
+    <div>
+      <div className="mb-5 flex flex-wrap items-center gap-3 rounded-lg border border-cim-border bg-cim-surface-2/60 p-4 font-mono text-[11px] text-cim-subtle">
         <span className="flex items-center gap-1 text-cim-cyan">
-          <CheckCircle2 size={12} /> JOB {job.jobId.slice(0, 8)}…
+          <CheckCircle2 size={12} /> JOB {shortId(job.jobId)}
         </span>
         <span>consumer {job.consumer || "—"}</span>
         <span>provider {job.provider || "—"}</span>
         {job.latencyMs !== undefined && <span>latency {(job.latencyMs / 1000).toFixed(1)}s</span>}
-        <span className="ml-auto uppercase tracking-widest">escrow: {job.escrow}</span>
+        <span className={`ml-auto rounded border px-2 py-0.5 font-bold uppercase ${outcome.className}`}>{outcome.label}</span>
+        <p className="basis-full font-sans text-sm text-cim-muted">{outcome.money}</p>
+        {settlementTx && (
+          <a href={`${HASHSCAN}/transaction/${settlementTx}`} target="_blank" rel="noreferrer" className="text-cim-cyan underline-offset-2 hover:underline">
+            Escrow transaction on HashScan
+          </a>
+        )}
       </div>
       <TracingBeam>
         <div className="pb-8 pt-2">
-          {STEP_ORDER.map((type, index) => (
-            <TimelineNode key={type} type={type} index={index} job={job} />
+          {STEP_ORDER.map((type) => (
+            <TimelineNode key={type} type={type} job={job} />
           ))}
         </div>
       </TracingBeam>
