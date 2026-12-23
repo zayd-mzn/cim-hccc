@@ -5,14 +5,34 @@ packages:
   - "apps/*"
   - "contracts"
 
-# esbuild postinstall (used by tsx + vitest) must be allowed to run.
-onlyBuiltDependencies:
-  - esbuild
+# Dependencies allowed to run install scripts. esbuild needs its native binary;
+# the others are optional native speed-ups with pure-JS fallbacks.
+allowBuilds:
+  esbuild: true
+  keccak: false
+  protobufjs: false
+  secp256k1: false
 
 # Don't re-run the install/dependency check before every `pnpm run` script.
 verifyDepsBeforeRun: false
-allowBuilds:
-  esbuild: set this to true or false
-  keccak: set this to true or false
-  protobufjs: set this to true or false
-  secp256k1: set this to true or false
+
+# Transitive dependencies pinned to patched releases (see `pnpm audit`).
+overrides:
+  "@fastify/busboy": "3.2.2"
+  adm-zip: "0.6.1"
+  cookie: "0.7.2"
+  cross-spawn: "7.1.2"
+  lodash: "4.18.1"
+  protobufjs@8: "8.8.1"
+  serialize-javascript: "7.1.6"
+  minimatch@11: "11.0.10"
+  tmp: "^0.2.7"
+  # Hardhat's test runner asks for older ones; the contract tests pass with these.
+  "mocha>diff": "8.0.4"
+  "mocha>glob": "14.0.6"
+  "mocha>minimatch": "11.0.10"
+  undici: "6.29.2"
+  uuid: "11.1.1"
+  "eslint-plugin-react-hooks>zod": "4.6.7"
+  ws@7: "7.5.14"
+  ws@8: "8.23.4"

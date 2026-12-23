@@ -15,16 +15,24 @@
     "demo:x402": "pnpm --filter @agent-market/x402 demo",
     "reputation": "pnpm --filter @agent-market/reputation report",
     "dashboard": "pnpm --filter @agent-market/dashboard dev",
-    "dashboard:build": "pnpm --filter @agent-market/dashboard build"
+    "dashboard:build": "pnpm --filter @agent-market/dashboard build",
+    "lint": "eslint .",
+    "check": "pnpm lint && pnpm build && pnpm typecheck && pnpm test",
+    "start:mcp:http": "pnpm --filter @agent-market/mcp-server start:http",
+    "deploy:escrow": "pnpm --filter @agent-market/contracts build && pnpm --filter @agent-market/contracts run deploy",
+    "arbitrate": "pnpm --filter @agent-market/hedera-core arbitrate"
   },
   "devDependencies": {
-    "typescript": "5.6.3",
-    "tsx": "4.19.2",
-    "vitest": "2.1.5",
-    "@types/node": "22.9.0"
+    "typescript": "5.9.3",
+    "tsx": "4.23.16",
+    "vitest": "5.1.2",
+    "@types/node": "22.20.8",
+    "eslint": "10.17.0",
+    "typescript-eslint": "8.77.0",
+    "eslint-plugin-react-hooks": "7.1.1"
   },
   "packageManager": "pnpm@11.24.0",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   }
 }

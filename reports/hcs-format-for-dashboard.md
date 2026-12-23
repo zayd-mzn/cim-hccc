@@ -15,7 +15,8 @@ Each item has `consensus_timestamp`, `sequence_number`, and `message` (**base64*
 
 ## 2. Decode a message
 
-`JSON.parse(atob(item.message))` gives an `HcsRecord`:
+Records over 1 KB come in chunks (`chunk_info`): join their bytes first (`TopicReader` does).
+Then `JSON.parse(atob(item.message))` gives an `HcsRecord`:
 
 ```json
 {
@@ -33,7 +34,7 @@ Each item has `consensus_timestamp`, `sequence_number`, and `message` (**base64*
 ```
 (This is a real record: topic `0.0.11431745`, sequence 1.)
 
-- `type` ∈ `request | offer | accept | pay | deliver`: the 5-step timeline of one job.
+- `type` ∈ `request | offer | accept | pay | deliver | confirm`: the timeline of one job. `decision` is an agent's note, not a step.
 - Group by `message.jobId`. Order by **`consensus_timestamp` / `sequence_number`** (authoritative).
   `message.timestamp` is sender-claimed; do not use it for ordering.
 - Payloads: see `packages/protocol/src/messages.ts` (`offer` has price/tokenId/contractAddress,
@@ -45,17 +46,18 @@ Each item has `consensus_timestamp`, `sequence_number`, and `message` (**base64*
 - **Hash:** `hasValidContentHash(record)` (protocol): sha256 of the canonical message without `signature`.
 - **Signature:** ECDSA(secp256k1) over the 32 raw bytes of `contentHash`, hex-encoded. Public key of
   `fromAgent`: `GET /api/v1/accounts/{fromAgent}` -> `key.key`. `SdkHederaClient.verifyMessage` does this.
-  (A browser dashboard may just show "hash OK" and skip signature checks.)
+  Without this check anyone can post in someone else's name. `mirrorSignatureVerifier` in
+  `@agent-market/reputation` does it in the browser.
 
-## 4. Escrow state (held -> released)
+## 4. Escrow state
 
-Escrow is **contract state + events**, not an HCS message. Two ways to show it:
-1. Cheap and good enough: on the `pay` message show "HELD"; on the `deliver` message show "RELEASED".
-2. Real: Mirror Node contract logs for the escrow contract:
-   `GET /api/v1/contracts/{contractId}/results/logs?order=asc`
-   Events: `JobFunded(jobId, consumer, provider, amount, deadline)`,
-   `JobReleased(jobId, provider, amount, resultHash)`, `JobRefunded(jobId, consumer, amount)`.
-   `jobId` here is `0x` + sha256(uuid) = the `contractJobRef` in the `pay` payload.
+Read it from the contract's events, never from the `pay` or `deliver` messages: those are only claims.
+`GET /api/v1/contracts/{contractId}/results/logs?order=asc` (the time field is `timestamp`, not `consensus_timestamp`).
+
+v2, all indexed by `jobId, consumer, provider`: `JobFunded(…, amount, deadline)`, `JobDelivered(…, amount, resultHash, reviewUntil)`,
+`JobReleased(…, amount)`, `JobRefunded(…, amount)`, `JobDisputed(…, amount, reasonHash)`.
+v1 had `JobFunded` as above, `JobReleased(jobId, provider, amount, resultHash)` and `JobRefunded(jobId, consumer, amount)`.
+`jobId` is `0x` + sha256(uuid) = `contractJobRef`. `MirrorNodeClient.escrowEvents` decodes both.
 
 ## 5. Balances (payment settlement view)
 
