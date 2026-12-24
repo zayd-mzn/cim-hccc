@@ -1,11 +1,7 @@
 /**
- * Provider-agnostic LLM interface for the agent tool-calling loop.
- *
- * DEPENDENCY FLAG (to Zayd / team): a real LLM provider + API key is needed for
- * the live demo. This interface is the seam — implement LlmClient over OpenAI,
- * Anthropic, Vercel AI SDK, or a local model without touching agent logic. The
- * MockLlmClient below drives the full loop deterministically with no API key, so
- * CI and local runs never require a secret.
+ * Provider-agnostic LLM interface for the agent tool-calling loop. Implement LlmClient to
+ * plug in any model; OpenAiLlmClient covers OpenAI-compatible APIs and MockLlmClient runs
+ * a fixed plan without an API key.
  */
 
 export interface LlmToolSpec {
@@ -19,14 +15,21 @@ export interface LlmMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string;
   /** Present on assistant turns that call a tool. */
-  toolCall?: { name: string; arguments: Record<string, unknown> };
+  toolCall?: { name: string; arguments: Record<string, unknown>; providerData?: unknown };
   /** Present on tool-result turns. */
   toolName?: string;
 }
 
 export interface LlmResponse {
   /** Either a tool call to execute, or a final textual answer. */
-  toolCall?: { name: string; arguments: Record<string, unknown> };
+  toolCall?: {
+    name: string;
+    arguments: Record<string, unknown>;
+    /** Set when the model produced unusable arguments; the loop tells it so. */
+    invalid?: string;
+    /** Opaque data the provider wants back with this call, e.g. Gemini's thought signature. */
+    providerData?: unknown;
+  };
   content?: string;
 }
 

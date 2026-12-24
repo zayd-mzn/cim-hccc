@@ -19,7 +19,8 @@ import {
   type PaymentRequirements,
   type SettlementResponse,
 } from './wire.js';
-import type { AgentMessage } from '@agent-market/protocol';
+import { sha256Hex, type AgentMessage } from '@agent-market/protocol';
+import type { EscrowClient } from '@agent-market/hedera-core';
 
 export interface PaidContext {
   requirements: PaymentRequirements;
@@ -33,8 +34,19 @@ export interface X402GuardOptions extends X402VerifierDeps {
    * Typically looks up the job's offer by the jobId in the URL.
    */
   requirements: (req: IncomingMessage) => Promise<PaymentRequirements | null> | PaymentRequirements | null;
-  /** Called once per accepted payment (e.g. to log the `pay` message to HCS). */
+  /** Called exactly once per payment, before the first response (e.g. to log `pay` to HCS). */
   onPaid?: (ctx: PaidContext) => Promise<void> | void;
+  /**
+   * How many times one payment is served while its escrow is still Held. More than one
+   * so a client that lost the response can retry; bounded so a proof is not a free pass.
+   */
+  maxServes?: number;
+}
+
+interface PaymentUse {
+  serves: number;
+  /** Settles when onPaid has run; shared by concurrent requests with the same proof. */
+  accepted: Promise<void>;
 }
 
 export type PaidHandler = (
@@ -54,6 +66,10 @@ function send402(res: ServerResponse, requirements: PaymentRequirements, error: 
 }
 
 export function withX402(opts: X402GuardOptions, handler: PaidHandler) {
+  const maxServes = opts.maxServes ?? 3;
+  /** Keyed by payer + job: the escrow accepts one payment per pair. */
+  const used = new Map<string, PaymentUse>();
+
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     try {
       const requirements = await opts.requirements(req);
@@ -83,7 +99,20 @@ export function withX402(opts: X402GuardOptions, handler: PaidHandler) {
       }
 
       const ctx: PaidContext = { requirements, payer: result.payer, payMessage: result.payMessage };
-      await opts.onPaid?.(ctx);
+      const key = `${ctx.payer}/${requirements.extra.jobId}`;
+      let use = used.get(key);
+      if (!use) {
+        use = { serves: 0, accepted: Promise.resolve(opts.onPaid?.(ctx)) };
+        used.set(key, use);
+        // A failed onPaid must not burn the payment: the next retry runs it again.
+        use.accepted.catch(() => used.delete(key));
+      }
+      if (use.serves >= maxServes) {
+        sendJson(res, 409, { error: `payment for job ${requirements.extra.jobId} was already served ${maxServes} times` });
+        return;
+      }
+      use.serves += 1;
+      await use.accepted;
 
       const settlement: SettlementResponse = {
         success: true,
@@ -95,8 +124,59 @@ export function withX402(opts: X402GuardOptions, handler: PaidHandler) {
       res.setHeader(PAYMENT_RESPONSE_HEADER, encodeHeader(settlement));
       await handler(req, res, ctx);
     } catch (err) {
-      if (!res.headersSent) sendJson(res, 500, { error: (err as Error).message });
+      // Internal details stay on the server.
+      console.error('[x402]', err);
+      if (!res.headersSent) sendJson(res, 500, { error: 'internal error' });
       else res.end();
     }
   };
+}
+
+export interface DeliverableOptions extends Omit<X402GuardOptions, 'maxServes'> {
+  escrow: X402GuardOptions['escrow'] & Pick<EscrowClient, 'deliverJob'>;
+  /** Make the paid-for result. Runs once per payment. */
+  produce: (ctx: PaidContext) => Promise<string> | string;
+}
+
+/**
+ * Sell a result over x402: on payment, produce it, commit its sha256 to the escrow, then
+ * serve it. The commitment comes first, so a provider never hands over data it cannot be
+ * paid for, and the consumer can check the bytes against the on-chain hash.
+ */
+export function serveDeliverable(opts: DeliverableOptions) {
+  const results = new Map<string, Promise<string>>();
+  const keyOf = (consumer: string, jobId: string) => `${consumer}/${jobId}`;
+
+  const deliver = async (ctx: PaidContext): Promise<string> => {
+    const data = await opts.produce(ctx);
+    const ref = { jobId: ctx.requirements.extra.jobId, consumerId: ctx.payer, providerId: ctx.requirements.payTo };
+    await opts.escrow.deliverJob(ref, sha256Hex(data));
+    return data;
+  };
+
+  return withX402(
+    {
+      ...opts,
+      // Once delivered, the escrow is no longer Held and the verifier refuses the proof.
+      // The buyer may still fetch what it paid for, so report that slot as Held.
+      escrow: {
+        getJob: async (ref) => {
+          const job = await opts.escrow.getJob(ref);
+          return results.has(keyOf(ref.consumerId, ref.jobId)) ? { ...job, status: 'Held' } : job;
+        },
+      },
+    },
+    async (_req, res, ctx) => {
+      const key = keyOf(ctx.payer, ctx.requirements.extra.jobId);
+      let result = results.get(key);
+      if (!result) {
+        result = deliver(ctx);
+        results.set(key, result);
+        result.catch(() => results.delete(key));
+      }
+      const data = await result;
+      res.writeHead(200, { 'content-type': ctx.requirements.mimeType });
+      res.end(data);
+    },
+  );
 }

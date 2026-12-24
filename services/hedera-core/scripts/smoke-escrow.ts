@@ -1,21 +1,20 @@
-import { config } from 'dotenv';
-import { readFileSync } from 'node:fs';
-import { resolve, dirname } from 'node:path';
+/** Testnet check of the main path: fund → deliver (not paid yet) → accept → paid. */
 import { randomUUID } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import { SdkHederaClient } from '../src/sdk-client.js';
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
-config({ path: resolve(root, '.env') });
-const s = JSON.parse(readFileSync(resolve(root, '.hedera-state.json'), 'utf8'));
+import { loadState, nowSecs, sleep } from './env.js';
+
+const s = loadState();
 const h = SdkHederaClient.fromEnv(s);
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const C = s.consumer.accountId, P = s.provider.accountId;
+const ref = { jobId: randomUUID(), consumerId: s.consumer.accountId, providerId: s.provider.accountId };
 try {
-  const jobId = randomUUID();
-  console.log('fund   ', await h.fundJob(jobId, C, P, 30, Math.floor(Date.now() / 1000) + 3600));
-  console.log('job    ', await h.getJob(jobId));
-  console.log('deliver', await h.deliverJob(jobId, P, 'ab'.repeat(32)));
-  console.log('job    ', await h.getJob(jobId));
+  console.log('fund   ', await h.fundJob({ ...ref, amount: 30, deadline: nowSecs() + 3600, reviewWindow: 600 }));
+  console.log('job    ', await h.getJob(ref));
+  console.log('deliver', await h.deliverJob(ref, 'ab'.repeat(32)));
+  console.log('job    ', await h.getJob(ref));
+  console.log('accept ', await h.acceptJob(ref));
+  console.log('job    ', await h.getJob(ref));
   await sleep(6000);
-  console.log('balances consumer/provider', await h.balanceOf(C), await h.balanceOf(P));
-} finally { h.close(); }
+  console.log('balances consumer/provider', await h.balanceOf(ref.consumerId), await h.balanceOf(ref.providerId));
+} finally {
+  h.close();
+}

@@ -1,9 +1,6 @@
 /**
- * Translate between a job's offer/escrow terms and x402 PaymentRequirements.
- *
- * `EscrowOffer` has the same fields as the MCP server's `PaymentRequired`
- * (jobId, amount, tokenId, contractAddress, providerAccountId, deadline), so the
- * engine's 402 challenge maps onto the HTTP 402 body 1:1.
+ * Translate between a job's escrow terms and x402 PaymentRequirements. `EscrowOffer`
+ * is also what the marketplace engine hands out as its 402 challenge.
  */
 import { contractJobRef } from '@agent-market/protocol';
 import {
@@ -18,8 +15,10 @@ export interface EscrowOffer {
   tokenId: string;
   contractAddress: string;
   providerAccountId: string;
-  /** Unix seconds. */
+  /** Unix seconds: delivery deadline. */
   deadline: number;
+  /** Seconds to accept or dispute after delivery. */
+  reviewWindow: number;
 }
 
 export interface RequirementsOptions {
@@ -36,7 +35,7 @@ export function buildPaymentRequirements(
   offer: EscrowOffer,
   opts: RequirementsOptions,
 ): PaymentRequirements {
-  if (!Number.isInteger(offer.amount) || offer.amount <= 0) {
+  if (!Number.isSafeInteger(offer.amount) || offer.amount <= 0) {
     throw new Error(`x402: amount must be a positive integer, got ${offer.amount}`);
   }
   const now = opts.now ?? Math.floor(Date.now() / 1000);
@@ -55,6 +54,7 @@ export function buildPaymentRequirements(
       contractAddress: offer.contractAddress,
       contractJobRef: contractJobRef(offer.jobId),
       deadline: offer.deadline,
+      reviewWindow: offer.reviewWindow,
     },
   };
 }
@@ -68,5 +68,6 @@ export function offerFromRequirements(req: PaymentRequirements): EscrowOffer {
     contractAddress: req.extra.contractAddress,
     providerAccountId: req.payTo,
     deadline: req.extra.deadline,
+    reviewWindow: req.extra.reviewWindow,
   };
 }

@@ -9,4 +9,6 @@ Short, shareable status/hand-off documents. One file per topic, newest info wins
 | [youssef-handoff.md](./youssef-handoff.md) | everyone | Protocol v1 sign-off, x402 package + gateway, reputation engine and score formula |
 | [hcs-format-for-dashboard.md](./hcs-format-for-dashboard.md) | Abdelghafour (+ Youssef) | Exactly what is on the HCS topic and how to read/verify it from the Mirror Node |
 
+The three hand-offs describe v1 and are kept as history. For the current state read [docs/](../docs) and the [README](../README.md).
+
 Secrets (keys) are never in here. `.hedera-state.json` is shared privately.

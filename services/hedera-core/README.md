@@ -1,40 +1,31 @@
 # @agent-market/hedera-core  (owner: Abdellah)
 
-The ONLY package that touches Hedera. Everything else imports from here.
+The only package that writes to Hedera.
 
-| Export | What it is |
+| Export | |
 |---|---|
-| `HederaClient` | Interface: accounts, credits token, HCS topic, token transfer, sign/verify, balance |
-| `EscrowClient` | Interface: `fundJob` / `deliverJob` / `refundJob` / `getJob` / `escrowAddress` |
-| `SdkHederaClient` | **Real testnet** implementation of both |
-| `InMemoryHederaClient`, `InMemoryEscrowClient` | Offline stubs, same semantics (for tests/local demos) |
+| `HederaClient` | accounts, credits token, HCS topic, sign and verify |
+| `EscrowClient` | `fundJob`, `deliverJob`, `acceptJob`, `claimJob`, `disputeJob`, `resolveJob`, `refundJob`, `getJob` |
+| `SdkHederaClient` | both, on testnet |
+| `LocalSigner` | runs on the agent's side: holds its key, signs only what belongs to its own tool calls |
+| `InMemoryHederaClient`, `InMemoryEscrowClient` | both, offline, with the same rules. Used by tests and demos |
 
-## Using the real client
 ```ts
-const state = JSON.parse(readFileSync('.hedera-state.json', 'utf8')); // ask Abdellah (contains keys)
-const hedera = SdkHederaClient.fromEnv(state);   // needs OPERATOR_ID / OPERATOR_KEY in .env
+const hedera = SdkHederaClient.fromEnv(state); // OPERATOR_ID / OPERATOR_KEY, and .hedera-state.json
 ```
-`.hedera-state.json` holds the token id, topic id, escrow contract id and the custodied keys for
-the consumer / provider / MCP accounts. It is gitignored. Never commit it.
 
-## Escrow, per job (the x402 "pay" step)
-```
-consumer: fundJob(jobId, consumerId, providerId, amount, deadlineSecs)   -> funds HELD
-provider: getJob(jobId).status === 'Held'  (verify payment on-chain!)
-provider: deliverJob(jobId, providerId, resultHashHex)                  -> funds RELEASED
-consumer: refundJob(jobId, consumerId)   only after deadline, if never delivered
-```
-- `contractJobRef` (PROTOCOL.md `pay` payload) = value returned by the call = `jobRef(jobId)`
-  = `0x` + sha256(jobId). Put it in the `pay` message; the provider can recompute it.
-- `offer.contractAddress` = `escrow.escrowAddress` (contract id, e.g. `0.0.11431806`);
-  `offer.tokenId` = credits token id.
-- Amounts are whole credits (token has 0 decimals).
-- `deliverJob` must be called by the provider account; `resultHash` = the `deliver` message's `resultHash`.
+The escrow's rules are in [docs/PROTOCOL.md](../../docs/PROTOCOL.md#money).
 
-## Notes
-- `balanceOf` reads the Mirror Node: it can lag a transfer by ~5 s. Wait before asserting balances.
-- Every state-changing call is paid by the acting account (consumer/provider), not the operator.
-  They are funded with 10 HBAR each by `setup:testnet`.
-- Testnet scripts: `pnpm --filter @agent-market/hedera-core setup:testnet` (bootstrap, once),
-  `smoke:escrow` (full fund -> deliver on testnet).
-- Contract source/tests/deploy: `contracts/`.
+- A job is found by consumer **and** job id: `getJob({ jobId, consumerId })`.
+- Before working, a provider must check that `status` is `Held` and that provider, amount and deadline are right.
+- `SdkHederaClient` refuses to use a v1 escrow. Deploy v2 with `pnpm deploy:escrow`.
+- `createAccount(label, publicKey)` + `attachSigner` act for an account whose key is held elsewhere.
+- Escrow calls are paid by the acting account, not the operator.
+- `balanceOf` reads the Mirror Node, about 5 s behind.
+
+## Scripts
+
+`setup:testnet` creates the token, topic and accounts, once: it will not overwrite `.hedera-state.json`.
+`add-seller <id>` opens an account for one more demo seller and saves its key in `.hedera-state.json`: back that file up.
+`smoke:escrow` and `smoke:refund` run full jobs on testnet. `arbitrate` settles a dispute, with the key in
+`ARBITER_KEY` or `.hedera-arbiter.json`.

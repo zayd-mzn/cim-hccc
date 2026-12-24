@@ -1,5 +1,7 @@
 # Agents + MCP: hand-off (Zayd) · status: done, running end-to-end
 
+> **Historical note.** Written for protocol v1. Escrow, MCP tools and scoring have changed since: see [docs/PROTOCOL.md](../docs/PROTOCOL.md) and the [README](../README.md).
+
 The agent layer + MCP server are complete and integrated with the chain layer.
 This note tells **Youssef** and **Abdelghafour** exactly where their work plugs
 into mine. Nothing here blocks you — the seams already exist with working stubs.

@@ -2,8 +2,8 @@
  * Consumer-side payment: fund the escrow, then produce the signed `pay` message
  * that serves as the x402 proof (and later as the HCS audit record).
  */
-import { buildPay, type AgentMessage } from '@agent-market/protocol';
-import type { EscrowClient } from '@agent-market/hedera-core';
+import { buildPay, contractJobRef, type AgentMessage } from '@agent-market/protocol';
+import type { EscrowClient, EscrowTxResult, FundInput } from '@agent-market/hedera-core';
 import { offerFromRequirements } from './requirements.js';
 import type { PaymentRequirements } from './wire.js';
 
@@ -31,11 +31,13 @@ export async function buildSignedPayMessage(input: {
 export interface EscrowPayerOptions {
   /** Consumer Hedera account id paying for jobs. */
   payer: string;
-  escrow: Pick<EscrowClient, 'fundJob'>;
+  escrow: Pick<EscrowClient, 'fundJob' | 'getJob' | 'escrowAddress'>;
   /** Signs with the payer's key (HederaClient.signMessage — server-custodial in the PoC). */
   sign: (accountId: string, message: AgentMessage) => Promise<string>;
   /** Refuse any single payment above this (agent spend guard). */
   maxAmount?: number;
+  /** The only token this payer pays with. The escrow holds exactly one token. */
+  tokenId?: string;
 }
 
 /** An X402PayFn that funds AgentEscrow via an EscrowClient. */
@@ -45,13 +47,17 @@ export function createEscrowPayer(opts: EscrowPayerOptions): X402PayFn {
     if (opts.maxAmount !== undefined && offer.amount > opts.maxAmount) {
       throw new Error(`x402: payment of ${offer.amount} exceeds max ${opts.maxAmount}`);
     }
-    const funded = await opts.escrow.fundJob(
-      offer.jobId,
-      opts.payer,
-      offer.providerAccountId,
-      offer.amount,
-      offer.deadline,
-    );
+    // Funds go to OUR escrow. If the seller expects another contract or token, paying
+    // would lock money the seller will never recognise.
+    if (offer.contractAddress !== opts.escrow.escrowAddress) {
+      throw new Error(`x402: seller wants escrow ${offer.contractAddress}, this payer uses ${opts.escrow.escrowAddress}`);
+    }
+    if (opts.tokenId !== undefined && offer.tokenId !== opts.tokenId) {
+      throw new Error(`x402: seller wants token ${offer.tokenId}, this payer uses ${opts.tokenId}`);
+    }
+
+    const ref = { jobId: offer.jobId, consumerId: opts.payer, providerId: offer.providerAccountId };
+    const funded = await fundOnce(opts.escrow, { ...ref, amount: offer.amount, deadline: offer.deadline, reviewWindow: offer.reviewWindow });
     return buildSignedPayMessage({
       jobId: offer.jobId,
       payer: opts.payer,
@@ -62,4 +68,15 @@ export function createEscrowPayer(opts: EscrowPayerOptions): X402PayFn {
       sign: opts.sign,
     });
   };
+}
+
+/** Fund the job, or pick up a payment that already landed (e.g. the process died right after it). */
+async function fundOnce(escrow: EscrowPayerOptions['escrow'], input: FundInput): Promise<EscrowTxResult> {
+  const existing = await escrow.getJob(input);
+  if (existing.status === 'None') return escrow.fundJob(input);
+  if (existing.status !== 'Held' || existing.provider !== input.providerId || existing.amount !== input.amount) {
+    throw new Error(`x402: job ${input.jobId} is already in escrow on different terms (${existing.status})`);
+  }
+  const contractRef = contractJobRef(input.jobId);
+  return { txId: `recovered:${contractRef}`, contractJobRef: contractRef };
 }

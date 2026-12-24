@@ -18,6 +18,8 @@
   },
   "dependencies": {
     "@agent-market/protocol": "workspace:*",
-    "@agent-market/mcp-server": "workspace:*"
-  }
+    "@agent-market/mcp-server": "workspace:*",
+    "@agent-market/agent-kit": "workspace:*"
+  },
+  "private": true
 }

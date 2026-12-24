@@ -1,29 +1,27 @@
-/** Testnet check of the refund path: fund with a short deadline, try early refund (must fail), refund after. */
-import { config } from 'dotenv';
-import { readFileSync } from 'node:fs';
-import { resolve, dirname } from 'node:path';
+/** Testnet check of the failure paths: refund after the deadline, and an arbitrated dispute. */
 import { randomUUID } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import { SdkHederaClient } from '../src/sdk-client.js';
+import { expectRejected, loadState, nowSecs, sleep, withArbiter } from './env.js';
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
-config({ path: resolve(root, '.env') });
-const s = JSON.parse(readFileSync(resolve(root, '.hedera-state.json'), 'utf8'));
+const s = withArbiter(loadState());
 const h = SdkHederaClient.fromEnv(s);
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const C = s.consumer.accountId, P = s.provider.accountId;
+const parties = { consumerId: s.consumer.accountId, providerId: s.provider.accountId };
 try {
-  const jobId = randomUUID();
-  const before = await h.balanceOf(C);
-  await h.fundJob(jobId, C, P, 20, Math.floor(Date.now() / 1000) + 25);
-  console.log('funded; status', (await h.getJob(jobId)).status);
-  try { await h.refundJob(jobId, C); console.log('EARLY REFUND SUCCEEDED (BUG)'); }
-  catch (e) { console.log('early refund rejected as expected:', String(e).split('\n')[0].slice(0, 90)); }
+  const late = { jobId: randomUUID(), ...parties };
+  await h.fundJob({ ...late, amount: 20, deadline: nowSecs() + 25, reviewWindow: 600 });
+  await expectRejected('early refund', () => h.refundJob(late));
   await sleep(35_000);
-  await h.refundJob(jobId, C);
-  console.log('refunded; status', (await h.getJob(jobId)).status);
-  try { await h.deliverJob(jobId, P, 'ab'.repeat(32)); console.log('DELIVER AFTER REFUND SUCCEEDED (BUG)'); }
-  catch (e) { console.log('deliver after refund rejected as expected'); }
-  await sleep(6000);
-  console.log('consumer balance before/after', before, await h.balanceOf(C));
-} finally { h.close(); }
+  await expectRejected('late delivery', () => h.deliverJob(late, 'ab'.repeat(32)));
+  await h.refundJob(late);
+  console.log('refunded; status', (await h.getJob(late)).status);
+
+  const bad = { jobId: randomUUID(), ...parties };
+  await h.fundJob({ ...bad, amount: 20, deadline: nowSecs() + 600, reviewWindow: 600 });
+  await h.deliverJob(bad, 'cd'.repeat(32));
+  await h.disputeJob(bad, 'ef'.repeat(32));
+  await expectRejected('claim while disputed', () => h.claimJob(bad));
+  await h.resolveJob(bad, false);
+  console.log('dispute resolved for the consumer; status', (await h.getJob(bad)).status);
+} finally {
+  h.close();
+}

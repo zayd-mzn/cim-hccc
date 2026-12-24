@@ -1,5 +1,7 @@
 # Chain layer: hand-off (Abdellah) · status: working on Hedera testnet
 
+> **Historical note.** Written for protocol v1. Escrow, MCP tools and scoring have changed since: see [docs/PROTOCOL.md](../docs/PROTOCOL.md) and the [README](../README.md).
+
 ## What exists (branch `abdellah/hedera-core`)
 | Piece | Where | State |
 |---|---|---|

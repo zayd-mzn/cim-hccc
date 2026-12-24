@@ -1,17 +1,17 @@
 /**
  * Rebuild jobs from the raw HCS topic.
  *
- * Every record must pass: schema, content hash, (optional) signature, the
- * fixed handshake order, the right sender/recipient for its step, and
- * consistency with earlier steps (accepted price = offered price, paid amount
- * ≥ accepted price, contractJobRef = the job's escrow slot). A record that
- * fails is NOT applied to the job and is recorded as an anomaly against its
- * sender — so a misbehaving agent can't fake a completed job, and it pays for
- * trying.
+ * Every record must pass: schema, content hash, signature, handshake order, the right
+ * sender/recipient for its step, and consistency with earlier steps. A record that fails
+ * is NOT applied and becomes an anomaly.
+ *
+ * An anomaly is held against an account only when the signature proves that account sent
+ * it. The topic is open, so anyone can post a message that merely names someone else.
  */
 import {
   HANDSHAKE_ORDER,
   HcsRecordSchema,
+  PROTOCOL_VERSION,
   SENDER_ROLE,
   contractJobRef,
   hasValidContentHash,
@@ -20,6 +20,10 @@ import {
   type AgentMessage,
 } from '@agent-market/protocol';
 import type { Anomaly, JobTrace, TopicEntry } from './types.js';
+
+const STEPS = [...HANDSHAKE_ORDER, 'confirm'] as const;
+/** A message or payment sent just in time may reach consensus a little late. */
+export const CONSENSUS_GRACE_MS = 60_000;
 
 /** Mirror Node "seconds.nanos" or ISO 8601 → ms since epoch. */
 export function toMillis(ts: string): number {
@@ -33,8 +37,11 @@ export function toMillis(ts: string): number {
 }
 
 export interface ReconstructOptions {
-  /** Sequence numbers whose signature failed verification. */
-  invalidSignatures?: ReadonlySet<number>;
+  /**
+   * Sequence numbers whose signature was checked and is valid. When given, every other
+   * record is rejected. When omitted, senders are taken at their word and never blamed.
+   */
+  verifiedSignatures?: ReadonlySet<number>;
 }
 
 export interface Reconstruction {
@@ -59,25 +66,30 @@ export function reconstructJobs(entries: readonly TopicEntry[], opts: Reconstruc
       anomalies.push({ sequenceNumber: seq, reason: 'not an HcsRecord' });
       continue;
     }
+    if ((rec.data.v ?? 1) > PROTOCOL_VERSION) {
+      anomalies.push({ sequenceNumber: seq, reason: `unsupported protocol version ${rec.data.v}` });
+      continue;
+    }
+    const signed = opts.verifiedSignatures?.has(seq) ?? false;
+    const { fromAgent, jobId } = rec.data.message;
+    const flag = (reason: string) =>
+      anomalies.push({ sequenceNumber: seq, ...(signed ? { agent: fromAgent } : {}), claimedAgent: fromAgent, jobId, reason });
+
     const parsed = safeParseAgentMessage(rec.data.message);
     if (!parsed.success) {
-      const from = (rec.data.message as { fromAgent?: string }).fromAgent;
-      anomalies.push({ sequenceNumber: seq, agent: from, jobId: rec.data.message.jobId, reason: 'invalid payload for message type' });
+      flag('invalid payload for message type');
       continue;
     }
     const message = parsed.message;
-    const flag = (reason: string) =>
-      anomalies.push({ sequenceNumber: seq, agent: message.fromAgent, jobId: message.jobId, reason });
-
     if (!hasValidContentHash({ message, contentHash: rec.data.contentHash })) {
       flag('content hash does not match message');
       continue;
     }
-    if (opts.invalidSignatures?.has(seq)) {
-      flag('signature does not verify against sender key');
+    if (opts.verifiedSignatures && !signed) {
+      flag('signature does not verify against the claimed sender');
       continue;
     }
-    if (isDecisionRecord(message)) continue;
+    if (message.type === 'decision' || isDecisionRecord(message)) continue;
 
     const job = jobs.get(message.jobId);
     if (!job) {
@@ -97,9 +109,9 @@ export function reconstructJobs(entries: readonly TopicEntry[], opts: Reconstruc
       continue;
     }
 
-    const expected = HANDSHAKE_ORDER[Object.keys(job.steps).length];
+    const expected = STEPS[Object.keys(job.steps).length];
     if (message.type !== expected) {
-      flag(expected ? `out of order: got ${message.type}, expected ${expected}` : `extra ${message.type} after deliver`);
+      flag(expected ? `out of order: got ${message.type}, expected ${expected}` : `extra ${message.type} after the job was closed`);
       continue;
     }
     const role = SENDER_ROLE[message.type];
@@ -108,7 +120,7 @@ export function reconstructJobs(entries: readonly TopicEntry[], opts: Reconstruc
       flag(`${message.type} must go ${role} → counterpart`);
       continue;
     }
-    const inconsistency = checkConsistency(job, message);
+    const inconsistency = checkConsistency(job, message, at);
     if (inconsistency) {
       flag(inconsistency);
       continue;
@@ -118,16 +130,18 @@ export function reconstructJobs(entries: readonly TopicEntry[], opts: Reconstruc
     if (message.type === 'offer') {
       const offer = (message as AgentMessage<'offer'>).payload;
       job.price = offer.price;
-      job.deadlineAt = Date.parse(offer.expiresAt);
+      job.offerExpiresAt = Date.parse(offer.expiresAt);
+      job.deadlineAt = Date.parse(offer.deliverBy ?? offer.expiresAt);
     }
   }
 
   return { jobs, anomalies, asOf };
 }
 
-function checkConsistency(job: JobTrace, message: AgentMessage): string | null {
+function checkConsistency(job: JobTrace, message: AgentMessage, at: number): string | null {
   switch (message.type) {
     case 'accept': {
+      if (at > (job.offerExpiresAt ?? Infinity) + CONSENSUS_GRACE_MS) return 'accepted after the offer expired';
       const accepted = (message as AgentMessage<'accept'>).payload.acceptedPrice;
       return accepted === job.price ? null : `accepted ${accepted} but offer was ${job.price}`;
     }
@@ -135,6 +149,10 @@ function checkConsistency(job: JobTrace, message: AgentMessage): string | null {
       const pay = (message as AgentMessage<'pay'>).payload;
       if (pay.contractJobRef !== contractJobRef(job.jobId)) return 'pay references a different escrow slot';
       return pay.amount >= (job.price ?? Infinity) ? null : `paid ${pay.amount} < price ${job.price}`;
+    }
+    case 'confirm': {
+      const delivered = (job.steps.deliver?.message as AgentMessage<'deliver'> | undefined)?.payload.resultHash;
+      return (message as AgentMessage<'confirm'>).payload.resultHash === delivered ? null : 'confirm names a different result hash';
     }
     default:
       return null;

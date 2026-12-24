@@ -126,7 +126,7 @@ export function RealisticNightGlobe() {
   return (
     <div
       className="relative h-full min-h-[350px] w-full overflow-hidden bg-transparent"
-      aria-label="Interactive Earth at night with global threat telemetry"
+      aria-hidden="true"
     >
       <div className="pointer-events-none absolute inset-[12%] rounded-full bg-cim-blue/10 blur-3xl" />
       <Canvas

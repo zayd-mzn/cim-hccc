@@ -1,5 +1,7 @@
 # Protocol + x402 + Reputation: hand-off (Youssef) · status: done locally, reputation verified on testnet Mirror Node
 
+> **Historical note.** Written for protocol v1. Escrow, MCP tools and scoring have changed since: see [docs/PROTOCOL.md](../docs/PROTOCOL.md) and the [README](../README.md).
+
 My three pieces are in. Nothing in the agent, MCP or chain layers had to change shape;
 the integration points are the seams Zayd and Abdellah already defined.
 

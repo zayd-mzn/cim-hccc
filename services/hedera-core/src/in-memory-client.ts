@@ -1,34 +1,39 @@
 /**
- * In-memory stub of HederaClient.
+ * In-memory HederaClient: runs the full marketplace loop with no network or keys.
  *
- * Lets the agents + MCP server run the FULL request→offer→accept→pay→deliver
- * loop locally with zero testnet dependency. Swapped for Abdellah's real
- * `@hashgraph/sdk` implementation (same interface) when it lands.
- *
- * Faithful to the real semantics where it matters for my workstream:
- *   - HCS: append-only, consensus-ordered log with monotonic seq + timestamps.
- *   - HTS: balances that actually move on transfer (so escrow math is real).
- *   - Signing: deterministic fake signature = sha256(canonical ++ secret), so
- *     verifyMessage is a genuine check, not a no-op. Real crypto is Abdellah's.
+ *   - HCS: append-only log with monotonic sequence numbers + timestamps.
+ *   - HTS: whole-credit balances that actually move on transfer.
+ *   - Signing: a keyed hash, so verifyMessage is a genuine check (not real ECDSA).
  */
 import {
   canonicalize,
+  contentHash,
+  parsePublicKey,
   sha256Hex,
   toHcsRecord,
   unsignedMessage,
+  verifyBytes,
+  verifyWithKey,
   type AgentMessage,
 } from '@agent-market/protocol';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils';
 import type {
+  ExternalSigner,
   HederaAccount,
   HederaClient,
   HcsSubmitResult,
   TokenTransferResult,
 } from './client.js';
+import { assertCredits } from './escrow.js';
 import { InMemoryHcsLog } from './hcs-log.js';
 
 interface StubAccount extends HederaAccount {
   /** Fake private key material — never leaves the stub. */
   secret: string;
+}
+
+interface ExternalAccount extends HederaAccount {
+  sign?: ExternalSigner;
 }
 
 export interface InMemoryHederaClientOptions {
@@ -47,6 +52,7 @@ function nextId(prefix: number): string {
 export class InMemoryHederaClient implements HederaClient {
   readonly hcsLog: InMemoryHcsLog;
   private readonly accounts = new Map<string, StubAccount>();
+  private readonly external = new Map<string, ExternalAccount>();
   private readonly balances = new Map<string, number>();
   private readonly initialBalance: number;
   private tokenId: string | null = null;
@@ -67,8 +73,14 @@ export class InMemoryHederaClient implements HederaClient {
     return { topicId: this.hcsLog.ensureTopic(memo) };
   }
 
-  async createAccount(label = 'agent'): Promise<HederaAccount> {
+  async createAccount(label = 'agent', ownKey?: string): Promise<HederaAccount> {
     const accountId = nextId(4);
+    if (ownKey) {
+      const { key } = parsePublicKey(ownKey);
+      this.external.set(accountId, { accountId, publicKey: key });
+      this.balances.set(accountId, this.initialBalance);
+      return { accountId, publicKey: key };
+    }
     const secret = sha256Hex(`${accountId}:${label}:${Math.random()}`);
     const publicKey = sha256Hex(`pub:${secret}`);
     this.accounts.set(accountId, { accountId, publicKey, secret });
@@ -76,8 +88,25 @@ export class InMemoryHederaClient implements HederaClient {
     return { accountId, publicKey };
   }
 
+  attachSigner(accountId: string, publicKey: string, sign: ExternalSigner): void {
+    this.external.set(accountId, { accountId, publicKey: parsePublicKey(publicKey).key, sign });
+  }
+
+  /**
+   * Get an account's consent to a simulated contract call. Accounts created here consent
+   * implicitly; one that holds its own key must really sign, as it would on Hedera.
+   */
+  async authorize(accountId: string, call: Record<string, unknown>): Promise<void> {
+    const account = this.external.get(accountId);
+    if (!account) return;
+    const bytes = utf8ToBytes(canonicalize({ simulated: true, payer: accountId, ...call }));
+    const hex = bytesToHex(bytes);
+    const signature = await mustSign(account)({ kind: 'transaction', accountId, bytes: hex, transaction: hex });
+    if (!verifyBytes(bytes, signature, parsePublicKey(account.publicKey))) throw new Error(`INVALID_SIGNATURE for ${accountId}`);
+  }
+
   async transferToken(from: string, to: string, amount: number): Promise<TokenTransferResult> {
-    if (amount < 0) throw new Error('transfer amount must be non-negative');
+    assertCredits(amount);
     const fromBal = this.balances.get(from) ?? 0;
     if (fromBal < amount) {
       throw new Error(`insufficient balance: ${from} has ${fromBal}, needs ${amount}`);
@@ -110,12 +139,16 @@ export class InMemoryHederaClient implements HederaClient {
   }
 
   async signMessage(accountId: string, message: AgentMessage): Promise<string> {
+    const external = this.external.get(accountId);
+    if (external) return mustSign(external)({ kind: 'message', accountId, bytes: contentHash(message), message });
     const account = this.accounts.get(accountId);
     if (!account) throw new Error(`unknown account: ${accountId}`);
     return sha256Hex(`${canonicalize(unsignedMessage(message))}::${account.secret}`);
   }
 
   async verifyMessage(message: AgentMessage): Promise<boolean> {
+    const external = this.external.get(message.fromAgent);
+    if (external) return verifyWithKey(message, parsePublicKey(external.publicKey));
     const account = this.accounts.get(message.fromAgent);
     if (!account) return false;
     const expected = sha256Hex(`${canonicalize(unsignedMessage(message))}::${account.secret}`);
@@ -126,8 +159,18 @@ export class InMemoryHederaClient implements HederaClient {
     return this.balances.get(accountId) ?? 0;
   }
 
-  /** Test/demo helper: mint credits into an account (stub-only). */
+  async grantCredits(accountId: string, amount: number): Promise<void> {
+    this.grant(accountId, amount);
+  }
+
+  /** Synchronous mint, for tests and demos. */
   grant(accountId: string, amount: number): void {
+    assertCredits(amount);
     this.balances.set(accountId, (this.balances.get(accountId) ?? 0) + amount);
   }
+}
+
+function mustSign(account: ExternalAccount): ExternalSigner {
+  if (!account.sign) throw new Error(`account ${account.accountId} holds its own key and has no signer attached`);
+  return account.sign;
 }

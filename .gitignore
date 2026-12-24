@@ -29,7 +29,13 @@ agent-market/
 # Testnet keys + ids from setup script
 .hedera-state.json
 
+# Key of the dispute arbiter, from deploy:escrow
+.hedera-arbiter.json
+
 # Hardhat
 contracts/artifacts/
 contracts/cache/
 contracts/typechain-types/
+
+# Job + agent state of a testnet marketplace server
+.agent-market/

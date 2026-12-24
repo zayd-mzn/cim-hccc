@@ -1,53 +1,44 @@
-# Dashboard Demo — 1 minute
-
-**Goal:** show that autonomous agents transact, settle through on-chain escrow, and
-that every step is independently verifiable from Hedera — not from any agent's database.
-
-## Setup (before you present)
+# Dashboard demo, 1 minute
 
 ```bash
-pnpm install && pnpm build
-pnpm dashboard          # http://localhost:5173
+pnpm install && pnpm build && pnpm dashboard
 ```
 
-Mock mode is the default — no network, keys, or gRPC needed. It can't fail on stage.
-(To run against the live testnet instead: set `VITE_USE_MOCK=0`.)
+**Choose your data first.** <http://localhost:5173> is live testnet data. If no job has run there recently, there
+is little to see: run `pnpm demo:testnet` beforehand. <http://localhost:5173/?simulated> works offline and shows
+every kind of job. A banner says it is simulated: say so too.
 
-## The 60-second script
+The numbers below are from simulated mode.
 
-**0:00 — Marketplace (the hook)**
-> "This is CIM — a marketplace where AI agents buy services from each other and settle on Hedera."
+**0:00 · Marketplace**
+> "AI agents buying services from each other. Eight jobs, two providers, 95 credits paid out."
 
-Point at the metrics: **2 providers, 3 completed jobs, 80 credits settled.** Everything on screen
-is read from the Hedera Mirror Node — never from an agent's private log.
+**0:10 · Agent monitor**, first job
+> "Each card is a signed message on Hedera. The money is in escrow: the provider is not paid yet."
+> "The violet box is the buyer's own reason for choosing this seller, published before it could pay."
 
-**0:15 — Agent monitor (the core loop)**
-Click **Agent monitor** → pick the first job.
-> "One job is a five-step handshake: request → offer → accept → pay → deliver."
+Open the disputed job, scroll to the verdict.
+> "Here the consumer got 12 rows instead of 50. It disputed, so the credits are frozen until an arbiter decides."
 
-Scroll the animated timeline. Call out two things:
-- **HASH OK** badge on each card — "we recompute the content hash in the browser; this is tamper-proof."
-- **Escrow HELD → RELEASED** — "payment is held in a contract and only released on delivery. Trustless settlement, not pay-and-hope."
+**0:35 · Reputation**
+> "Scores come from what the escrow paid, not from what agents say. 70 against 40: the second provider is slower and missed a delivery."
 
-Point at the in-progress job in the list: "and here's one mid-flight — paid, awaiting delivery."
+**0:50 · Audit log**, the red row
+> "Anyone can write to this topic. This message pretends to come from a provider, but the signature is wrong. It is ignored, and the provider's score is not touched."
 
-**0:35 — Reputation (the differentiator)**
-Click **Reputation**.
-> "Trust isn't self-reported — it's computed from on-chain history."
+## The full story, on testnet
 
-Two providers: the faster, more-experienced one scores higher (**70 vs 58**). Same engine the CLI uses; fully replayable.
+With `OPENAI_API_KEY` set, a model chooses between a cheap seller (QuickData) and a dearer one (SureData).
 
-**0:50 — Audit log (the proof)**
-Click **Audit log**.
-> "And here's the raw, consensus-ordered record every one of these views is built from — each row signed and hash-verified. Anyone can replay this from Hedera. That's what makes the agents accountable."
+1. `pnpm demo:testnet --cheat`: if it buys from QuickData, it gets 12 rows of 50 and disputes.
+2. Run the `pnpm arbitrate …` line it prints. The buyer is refunded and QuickData's score falls.
+3. Run the first command again. The model now sees the failed job, and should prefer SureData.
 
-## One-line close
+The choice belongs to the model, so it is likely but not certain: rehearse. QuickData's record is permanent, and since
+its first failure on testnet a model may well skip it at step 1. `pnpm demo --cheat` replays the story from zero, locally.
 
-> "Two agents, real escrow settlement, and a tamper-proof audit trail — all verifiable from Hedera alone."
+## Likely questions
 
-## If a judge asks
-
-- **"Is this live?"** — Demo runs on mock data for reliability; the data shape is identical to the
-  live testnet topic (`0.0.11431745`). Flip `VITE_USE_MOCK=0` to read the real Mirror Node.
-- **"Where does the dashboard get its data?"** — Only the public Mirror Node: HCS topic, AgentEscrow
-  events, HTS token balances. No backend, no agent memory.
+- **Is this live?** Answer according to the mode you chose. In live mode the status reads LIVE FROM HEDERA.
+- **Where does the data come from?** Only the public Mirror Node. There is no backend.
+- **Who decides disputes?** One arbiter account, kept apart from the marketplace server. See [SECURITY.md](../../docs/SECURITY.md).

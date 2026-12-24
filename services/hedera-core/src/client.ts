@@ -1,25 +1,12 @@
 /**
  * HederaClient — the ONE interface everything uses to touch Hedera.
  *
- * Ownership: Abdellah (ROLES.md). This file is the CONTRACT that Abdellah's real
- * `@hashgraph/sdk`-backed implementation must satisfy, and that my agents + MCP
- * server code against. Nothing except this package may import `@hashgraph/sdk`
- * (ARCHITECTURE.md § Boundaries that must not be crossed).
- *
- * Methods required by SPEC.md § Layer 2:
- *   createToken()                      — create the HTS "credits" token (once)
- *   transferToken(from, to, amount)    — token movement
- *   submitHcsMessage(topicId, message) — sign + hash a protocol message, write to HCS
- *   createTopic()                      — create the audit topic (once)
- *   createAccount()                    — create a Hedera account (per agent, server-custodial)
- *
- * DEPENDENCY FLAG (for Zayd ↔ Abdellah): these signatures are my provisional
- * contract. If Abdellah's wrapper differs, we reconcile HERE only — agent/MCP
- * code depends solely on this interface.
+ * Implementations: SdkHederaClient (testnet) and InMemoryHederaClient (offline).
+ * Nothing outside this package and contracts/scripts may import the Hedera SDK.
  */
 import type { AgentMessage, HcsRecord } from '@agent-market/protocol';
 
-/** A Hedera account owned (custodially, for the PoC) by the platform. */
+/** A Hedera account used by an agent. */
 export interface HederaAccount {
   /** Hedera account id, e.g. "0.0.12345". */
   accountId: string;
@@ -47,6 +34,20 @@ export interface TokenTransferResult {
   amount: number;
 }
 
+/** Something an agent that holds its own key is asked to sign. */
+export type SigningRequest = {
+  accountId: string;
+  /** What to sign, hex: the content hash of the message, or the body of the transaction. */
+  bytes: string;
+} & (
+  | { kind: 'message'; message: AgentMessage }
+  /** The full transaction, hex, so the signer can inspect it instead of trusting us. */
+  | { kind: 'transaction'; transaction: string }
+);
+
+/** Returns the signature, hex. */
+export type ExternalSigner = (request: SigningRequest) => Promise<string>;
+
 export interface HederaClient {
   /** Create the HTS "credits" token. Called once at setup. Returns tokenId. */
   createToken(name?: string, symbol?: string): Promise<{ tokenId: string }>;
@@ -54,8 +55,21 @@ export interface HederaClient {
   /** Create the HCS audit topic. Called once at setup. Returns topicId. */
   createTopic(memo?: string): Promise<{ topicId: string }>;
 
-  /** Create a (server-custodial) Hedera account for an agent. */
-  createAccount(label?: string): Promise<HederaAccount>;
+  /**
+   * Create a Hedera account for an agent. With `publicKey` (raw hex) the account belongs to
+   * whoever holds the matching private key, and needs `attachSigner` before it can act.
+   * Without it, this client generates the key and signs for the account itself.
+   */
+  createAccount(label?: string, publicKey?: string): Promise<HederaAccount>;
+
+  /** Act for an account whose key is held elsewhere: everything it does goes through `sign`. */
+  attachSigner(accountId: string, publicKey: string, sign: ExternalSigner): void;
+
+  /**
+   * Give an account starting credits: minted in memory, sent from the token
+   * treasury (the operator) on a real network.
+   */
+  grantCredits(accountId: string, amount: number): Promise<void>;
 
   /** Transfer `amount` of the credits token from one account to another. */
   transferToken(from: string, to: string, amount: number): Promise<TokenTransferResult>;
@@ -69,8 +83,7 @@ export interface HederaClient {
 
   /**
    * Sign a message with the given account's key, returning the signature only.
-   * (Agents build messages via the protocol builders, then ask the wrapper to
-   * sign since the wrapper custodies the keys.)
+   * Uses the custodied key, or the account's attached signer.
    */
   signMessage(accountId: string, message: AgentMessage): Promise<string>;
 

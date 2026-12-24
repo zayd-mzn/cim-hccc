@@ -9,6 +9,7 @@ export * from './llm.js';
 export * from './mock-llm.js';
 export * from './openai-llm.js';
 export * from './loop.js';
+export * from './signing-client.js';
 
 import { OpenAiLlmClient } from './openai-llm.js';
 import type { LlmClient } from './llm.js';

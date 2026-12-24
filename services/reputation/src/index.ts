@@ -10,3 +10,4 @@ export * from './jobs.js';
 export * from './score.js';
 export * from './mirror.js';
 export * from './engine.js';
+export * from './signature.js';

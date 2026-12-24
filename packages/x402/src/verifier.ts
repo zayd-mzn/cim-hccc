@@ -10,7 +10,7 @@
  *      exactly this consumer and this provider.
  *
  * (4) is what makes it a payment rather than a promise: the funds are locked in
- * AgentEscrow and only the provider's delivery can release them.
+ * AgentEscrow and can only go to this provider or, on failure, back.
  */
 import {
   contractJobRef,
@@ -30,8 +30,6 @@ export interface X402VerifierDeps {
 export type VerifyResult =
   | { valid: true; payer: string; payMessage: AgentMessage<'pay'> }
   | { valid: false; reason: string };
-
-const ACCOUNT_ID = /^\d+\.\d+\.\d+$/;
 
 function fail(reason: string): VerifyResult {
   return { valid: false, reason };
@@ -63,18 +61,13 @@ export async function verifyPayment(
 
   if (!(await deps.verifySignature(pay))) return fail('invalid signature on pay message');
 
-  const job = await deps.escrow.getJob(jobId);
+  const job = await deps.escrow.getJob({ jobId, consumerId: pay.fromAgent });
   if (job.status !== 'Held') return fail(`escrow is ${job.status}, not Held`);
   if (job.amount < required) return fail(`escrow holds ${job.amount} < ${required}`);
-  // Parties are compared only when the escrow reports plain account ids
-  // (an ECDSA alias would surface as an EVM address instead).
-  if (ACCOUNT_ID.test(job.provider) && job.provider !== req.payTo) {
-    return fail('escrow releases to a different provider');
-  }
-  if (ACCOUNT_ID.test(job.consumer) && job.consumer !== pay.fromAgent) {
-    return fail('escrow was funded by a different account than the pay message signer');
-  }
+  // The slot is keyed by the signer, so the consumer needs no separate check.
+  if (job.provider !== req.payTo) return fail('escrow releases to a different provider');
   if (job.deadline !== req.extra.deadline) return fail('escrow deadline differs from the offer');
+  if (job.reviewWindow !== req.extra.reviewWindow) return fail('escrow review window differs from the offer');
 
   return { valid: true, payer: pay.fromAgent, payMessage: pay };
 }
